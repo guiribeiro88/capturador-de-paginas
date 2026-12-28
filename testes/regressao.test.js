@@ -65,7 +65,14 @@ async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 
       const original = window.paginar;
       window.paginar = (tela, ...resto) => {
         const c = tela.getContext('2d');
-        window.__imagens.push({ w: tela.width, h: tela.height, cores: (pontos || [[20, 20]]).map(([x, y]) => [...c.getImageData(x < 0 ? tela.width + x : x, y, 1, 1).data].slice(0, 3)) });
+        // altura de cada linha de texto: conta as fileiras seguidas com algum pixel escuro
+        const px = c.getImageData(0, 0, tela.width, tela.height).data, linhas = [];
+        for (let y = 0, alt = 0; y < tela.height; y++) {
+          let tinta = false;
+          for (let x = 0; x < tela.width && !tinta; x++) tinta = px[(y * tela.width + x) * 4] < 110;
+          if (tinta) alt++; else if (alt) { linhas.push(alt); alt = 0; }
+        }
+        window.__imagens.push({ w: tela.width, h: tela.height, linhas, cores: (pontos || [[20, 20]]).map(([x, y]) => [...c.getImageData(x < 0 ? tela.width + x : x, y, 1, 1).data].slice(0, 3)) });
         return original(tela, ...resto);
       };
     }, amostra);
@@ -104,6 +111,19 @@ describe('captura', paralelo, () => {
         const perto = (cor, esperada, onde) => assert.ok(cor.every((v, k) => Math.abs(v - esperada[k]) <= 2), `faixa ${i} (${onde}): ${cor}, esperava ${esperada}`);
         perto(img.cores[2 * i], [i * 4, 255 - i * 4, 100], 'esquerda');
         perto(img.cores[2 * i + 1], [0, 0, 255], 'direita');
+      }
+    });
+  }
+
+  for (const dpr of [1, 1.25, 1.5]) {
+    test(`emenda não corta linha de texto: tela ${dpr * 100}%`, async () => {
+      const r = await capturar('v2.html?m=int', { modo: 'imagem', dpr, area: '#pg-doc' });
+      assert.equal(r.imagens.length, 3);
+      for (const img of r.imagens) {
+        assert.equal(img.linhas.length, 94, img.linhas.join(' '));
+        // no título e no "FIM DA PÁGINA", o acento conta como faixa à parte: 2 + 90 + 2
+        const l = img.linhas.slice(2, 92);
+        assert.ok(Math.max(...l) - Math.min(...l) <= 1, `alturas das linhas: ${l.join(' ')}`);
       }
     });
   }

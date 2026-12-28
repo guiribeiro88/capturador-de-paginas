@@ -570,7 +570,15 @@ async function capturarImagem(opc, frameArea) {
       const bmp = await fotografar(
         { x: m.clip.x + off.x, y: m.clip.y + off.y, w: m.clip.w, h: m.clip.h }, escala);
       // tamanho de destino explícito: arredondamentos do Chrome não podem desalinhar a emenda
-      ctx.drawImage(bmp, 0, Math.round(m.desde * escala), Math.round(m.clip.w * escala), Math.round(m.clip.h * escala));
+      const y = Math.round(m.desde * escala), w = Math.round(m.clip.w * escala), h = Math.round(m.clip.h * escala);
+      // o começo do trecho repete o fim do anterior: emenda numa faixa sem texto dessa
+      // sobra, porque as letras podem variar 1 pixel de um trecho para o outro
+      const jaTem = Math.min(tela.height, Math.round(alcancado * escala));
+      const corte = trechos && jaTem - y > 3 ? melhorCorte(tela, jaTem - 1, jaTem - 1 - y, true) : y;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, corte, w, y + h - corte); ctx.clip();
+      ctx.drawImage(bmp, 0, y, w, h);
+      ctx.restore();
       bmp.close();
       alcancado = Math.max(alcancado, m.desde + m.clip.h);
       trechos++;
@@ -1251,11 +1259,12 @@ async function pngDe(tela, y, h) {
 // Procura, um pouco acima do ponto de corte, uma faixa sem texto, para não
 // cortar uma linha ao meio. Uma faixa vazia é igual à faixa de cima e à de baixo
 // (vale também com fundo de duas cores, como página branca sobre cinza).
-function melhorCorte(tela, alvoY, folga) {
+// Com doAlto, procura de cima para baixo e, se não achar, devolve o alto do trecho.
+function melhorCorte(tela, alvoY, folga, doAlto = false) {
   const ini = Math.max(1, Math.floor(alvoY - folga));
   const fimY = Math.min(tela.height - 1, Math.floor(alvoY) + 1);
   const alt = fimY - ini + 1;
-  if (alt <= 3) return Math.floor(alvoY);
+  if (alt <= 3) return doAlto ? ini : Math.floor(alvoY);
   const larg = tela.width;
   const dados = tela.getContext('2d').getImageData(0, ini, larg, alt).data;
   const passo = Math.max(1, Math.floor(larg / 500));
@@ -1268,10 +1277,11 @@ function melhorCorte(tela, alvoY, folga) {
     }
     return true;
   };
-  for (let lin = alt - 2; lin >= 1; lin--) {
+  for (let k = 1; k <= alt - 2; k++) {
+    const lin = doAlto ? k : alt - 1 - k;
     if (igual(lin, lin - 1) && igual(lin, lin + 1)) return ini + lin;
   }
-  return Math.floor(alvoY);
+  return doAlto ? ini : Math.floor(alvoY);
 }
 
 // Divide a imagem em folhas. Em A4, ajusta à largura e corta entre as linhas.
