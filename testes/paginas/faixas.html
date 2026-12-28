@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0">
+<!-- Faixas de cor: cada uma tem uma cor única, para o teste achar trecho perdido ou deslocado.
+     ?m=int rola num painel interno; ?m=page rola a página. A coluna azul marca a borda direita. -->
+<div id="doc" style="position:relative"></div>
+<script>
+const f = [];
+for (let i = 0; i < 60; i++) f.push('<div style="height:40px;border-right:40px solid rgb(0,0,255);background:rgb(' + (i * 4) + ',' + (255 - i * 4) + ',100)"></div>');
+const d = document.getElementById('doc'); d.innerHTML = f.join('');
+if (new URLSearchParams(location.search).get('m') === 'int') Object.assign(d.style, { position: 'fixed', inset: '30px 50px 70px 50px', overflow: 'auto', scrollbarWidth: 'none' });
+</script>
+<button class="x9f2" disabled style="position:fixed;right:0;bottom:0;width:4px;height:4px;padding:0;border:0"></button>
+</body></html>

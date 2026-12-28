@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
+<!-- O número muda na hora e o conteúdo chega depois. ?m=velho mantém a página anterior,
+     "aviso" mostra "Carregando…", "branco" esvazia. ?atraso=ms  ?relogio=1  ?travado=1 (botão desativado enquanto carrega) -->
+<div>Página <input id="pg" aria-label="Página" value="1" size="3"> de 4 <span id="rel"></span></div><div id="d"></div><button class="x9f2" aria-label="Next" style="position:fixed;right:20px;bottom:20px"><svg width="20" height="20"><path d="M6 2 L14 10 L6 18" stroke="#000" fill="none"/></svg></button>
+<script>
+const q = new URLSearchParams(location.search), m = q.get('m'), d = document.getElementById('d'), b = document.querySelector('.x9f2');
+let p = 1; const r = () => { d.innerHTML = '<p>Conteúdo da folha ' + p + '. ' + 'O texto segue por várias linhas. '.repeat(12) + '</p>'; };
+r(); if (q.get('relogio')) setInterval(() => { document.getElementById('rel').textContent = new Date().toLocaleTimeString('pt-BR'); }, 200);
+b.onclick = () => {
+  p++; document.getElementById('pg').value = p;
+  if (m === 'aviso') d.innerHTML = '<p>Carregando…</p>'; if (m === 'branco') d.innerHTML = '';
+  if (p >= 4 || q.get('travado')) b.disabled = true;
+  setTimeout(() => { r(); if (p < 4) b.disabled = false; }, Number(q.get('atraso') || 2500));
+};
+</script></body></html>

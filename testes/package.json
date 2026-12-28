@@ -1,0 +1,6 @@
+{
+  "name": "capturador-de-paginas-testes",
+  "private": true,
+  "scripts": { "test": "node --test regressao.test.js" },
+  "devDependencies": { "playwright": "^1.63.0" }
+}
