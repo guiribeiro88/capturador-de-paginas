@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Capturador de Páginas</title>
+<link rel="stylesheet" href="painel.css">
+</head>
+<body>
+  <h1>Capturador de Páginas</h1>
+  <p id="aba" class="sub">Aba: …</p>
+
+  <section>
+    <h2>1. Botão "próxima"</h2>
+    <p class="dica">Clique em <b>Escolher</b>, volte à página e clique na seta &gt;.</p>
+    <div class="linha">
+      <button id="pickNext">Escolher</button>
+      <code id="selNext" class="sel">não escolhido</code>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Área do documento <span class="opc">(opcional)</span></h2>
+    <p class="dica">Escolha só a parte com o conteúdo, para cortar menus e barras.
+      Enquanto escolhe: <kbd>↑</kbd> amplia para o elemento de fora,
+      <kbd>↓</kbd> volta, <kbd>Enter</kbd> ou clique confirma, <kbd>Esc</kbd> cancela.</p>
+    <div class="linha">
+      <button id="pickArea">Escolher</button>
+      <button id="clearArea" class="sec">Limpar</button>
+      <code id="selArea" class="sel">página inteira</code>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. Opções</h2>
+    <label>Modo de captura
+      <select id="modo">
+        <option value="imagem">Imagem da tela (mais fiel ao que aparece)</option>
+        <option value="pdf">PDF de impressão (texto selecionável, como Ctrl+P)</option>
+        <option value="texto">Texto para importar em sistema (JSON, CSV ou TXT)</option>
+      </select>
+    </label>
+    <label>Formato do texto
+      <select id="formatoTexto">
+        <option value="json">JSON (recomendado): texto em Markdown, localização e identificação</option>
+        <option value="txt">TXT: texto puro, com separador entre os trechos</option>
+      </select>
+    </label>
+    <label>Cada trecho é
+      <select id="unidade">
+        <option value="pagina">Uma página do visualizador</option>
+        <option value="artigo">Um artigo (para legislação)</option>
+        <option value="documento">O documento inteiro</option>
+      </select>
+    </label>
+    <label>Qualidade da imagem
+      <select id="escala">
+        <option value="1">Normal</option>
+        <option value="2" selected>Alta (2x)</option>
+        <option value="3">Muito alta (3x)</option>
+      </select>
+    </label>
+    <label>Saída
+      <select id="saida">
+        <option value="unico">Um PDF único com todas as páginas</option>
+        <option value="separado">Um PDF por página</option>
+      </select>
+    </label>
+    <label>Folha
+      <select id="folha">
+        <option value="a4">A4, ajustada à folha (melhor para imprimir)</option>
+        <option value="original">Tamanho original da captura</option>
+      </select>
+    </label>
+    <div class="grade">
+      <label>Máximo de páginas <input id="maxPag" type="number" min="1" value="500"></label>
+      <label>Espera após trocar (ms) <input id="espera" type="number" min="0" step="100" value="1500"></label>
+      <label>Tempo-limite da troca (ms) <input id="limite" type="number" min="1000" step="500" value="15000"></label>
+      <label>Nome do arquivo <input id="nome" type="text" value="paginas"></label>
+    </div>
+  </section>
+
+  <div class="acoes">
+    <button id="iniciar" class="pri">Iniciar</button>
+    <button id="parar" class="sec" disabled>Parar e salvar</button>
+  </div>
+  <pre id="log"></pre>
+
+  <script src="pdf-lib.min.js"></script>
+  <script src="painel.js"></script>
+</body>
+</html>

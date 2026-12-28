@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Capturador de Páginas",
+  "version": "1.5.0",
+  "description": "Captura cada página de um visualizador, clica em \"próxima\" e junta tudo num PDF.",
+  "permissions": ["debugger", "scripting", "tabs", "downloads", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Capturador de Páginas" }
+}

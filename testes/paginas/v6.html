@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:Arial}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+#vis{flex:1;overflow:auto;background:#ddd}
+.bar{height:60px;display:flex;justify-content:center;align-items:center;position:relative}
+.bar button{position:absolute;right:20px}
+</style></head><body><div id="app"><div id="vis"></div>
+<div class="bar">Page <input id="pg" value="1"><button class="x9f2" aria-label="Next"><svg width="20" height="20"><path d="M6 2 L14 10 L6 18" stroke="#000" fill="none" stroke-width="2"/></svg></button></div></div>
+<script>
+const modo=new URLSearchParams(location.search).get('m')||'fixo'; let p=1;
+customElements.define('doc-page', class extends HTMLElement{constructor(){super();this.attachShadow({mode:'open'});}
+ set conteudo(h){this.shadowRoot.innerHTML='<style>p{margin:8px 0}</style><div class="pagina">'+h+'</div>';}});
+function html(){let h='<h2>Página '+p+'</h2>';for(let i=1;i<=40;i++)h+='<p>Linha '+i+' da página '+p+' com <b>negrito</b>.</p>';return h;}
+function r(){const v=document.getElementById('vis');
+ if(modo==='shadow'){v.innerHTML='';const d=document.createElement('doc-page');v.appendChild(d);d.conteudo=html();}
+ else if(modo==='id'){v.innerHTML='<div id="page-'+p+'" style="background:#fff;margin:20px;padding:20px">'+html()+'</div>';}
+ else v.innerHTML='<div style="background:#fff;margin:20px;padding:20px">'+html()+'</div>';
+ document.getElementById('pg').value=p; if(p>=3)document.querySelector('.x9f2').disabled=true;}
+r();document.querySelector('.x9f2').onclick=()=>setTimeout(()=>{p++;r()},300);
+</script></body></html>

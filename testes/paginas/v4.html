@@ -1,0 +1,14 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:Arial} #wrap{position:fixed;top:0;bottom:60px;left:0;right:0;overflow:auto;background:#eee}
+.page{width:700px;margin:20px auto;background:#fff;padding:30px}
+.neg{font-weight:700}.it{font-style:italic}.tit{text-align:center;font-weight:bold;font-size:20px}
+.bar{position:fixed;bottom:0;left:0;right:0;height:60px;display:flex;justify-content:center;align-items:center}
+.bar button{position:absolute;right:20px}
+</style></head><body><div id="wrap"><div class="page" id="pg-doc"></div></div>
+<div class="bar">Page <input id="pg" value="1"><button class="x9f2" aria-label="Next"><svg width="20" height="20"><path d="M6 2 L14 10 L6 18" stroke="#000" fill="none" stroke-width="2"/></svg></button></div>
+<script>let p=1;function r(){document.getElementById('pg-doc').innerHTML=
+'<div class="tit">ACÓRDÃO Nº '+p+'</div><h3>Relatório</h3><p>Trata-se de <span class="neg">Agravo de Instrumento</span> interposto por <i>Fulano</i>, em que se <u>sustenta</u> a <b><i>urgência</i></b>. Ver art. 1.015<sup>1</sup> e o termo 5*3_x.</p>'+
+'<ul><li>Primeiro <b>ponto</b></li><li>Segundo ponto<ul><li>Subponto</li></ul></li></ul><ol><li>Item um</li><li>Item dois</li></ol>'+
+'<table border=1><tr><th>Parte</th><th>Papel</th></tr><tr><td>Fulano</td><td><b>Agravante</b></td></tr></table><blockquote>Citação <span style="text-decoration:line-through">riscada</span>.</blockquote><p>Linha 1<br>Linha 2</p>';
+document.getElementById('pg').value=p;if(p>=2)document.querySelector('.x9f2').disabled=true;}
+r();document.querySelector('.x9f2').onclick=()=>setTimeout(()=>{p++;r()},300);</script></body></html>
