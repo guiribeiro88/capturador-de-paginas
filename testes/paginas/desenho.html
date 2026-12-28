@@ -1,0 +1,19 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0">
+<!-- Documento desenhado, sem número de página. ?m=canvas | webgl (não legível) | svg | fechado (shadow DOM fechado).
+     Cada página tem uma cor de fundo, para o teste conferir a ordem. -->
+<div id="lugar" style="width:600px;height:500px"></div><button class="x9f2" aria-label="Next" style="position:fixed;right:20px;bottom:20px"><svg width="20" height="20"><path d="M6 2 L14 10 L6 18" stroke="#000" fill="none"/></svg></button>
+<script>
+const m = new URLSearchParams(location.search).get('m'), lugar = document.getElementById('lugar'), b = document.querySelector('.x9f2');
+let p = 1, c, g, raiz;
+if (m === 'canvas' || m === 'webgl') { c = document.createElement('canvas'); c.width = 600; c.height = 500; lugar.append(c); g = c.getContext(m === 'canvas' ? '2d' : 'webgl'); }
+if (m === 'fechado') { const e = document.createElement('doc-fechado'); e.style.cssText = 'display:block;width:600px;height:500px'; lugar.append(e); raiz = e.attachShadow({ mode: 'closed' }); }
+function r() {
+  const v = p * 50;
+  if (m === 'canvas') { g.fillStyle = 'rgb(' + v + ',0,0)'; g.fillRect(0, 0, 600, 500); g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText('Folha ' + p, 300, 450); }
+  if (m === 'webgl') { g.clearColor(v / 255, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); }
+  if (m === 'svg') lugar.innerHTML = '<svg width="600" height="500"><rect width="600" height="500" fill="rgb(' + v + ',0,0)"/></svg>';
+  if (m === 'fechado') raiz.innerHTML = '<div style="height:500px;background:rgb(' + v + ',0,0)"></div>';
+  if (p >= 4) b.disabled = true;
+}
+r(); b.onclick = () => setTimeout(() => { p++; r(); }, 200);
+</script></body></html>

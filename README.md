@@ -22,7 +22,11 @@ Para atualizar, substitua os arquivos e clique em **Recarregar** no cartão da e
 4. Opcional: em **Área do documento**, escolha só a parte com o conteúdo. Enquanto escolhe, <kbd>↑</kbd> amplia para o elemento de fora, <kbd>↓</kbd> volta, <kbd>Enter</kbd> ou clique confirma e <kbd>Esc</kbd> cancela.
 5. Escolha o modo e clique em **Iniciar**. **Parar e salvar** interrompe e salva o que já foi capturado.
 
-A extensão para sozinha quando o botão "próxima" fica desativado, some ou deixa de mudar a página. Os arquivos vão para a pasta de downloads.
+A extensão para sozinha quando o botão "próxima" fica desativado, some ou deixa de mudar a página. Se só o número da página mudar e o conteúdo ainda não tiver chegado, ela espera até o dobro do **Tempo-limite da troca**; em sites lentos, aumente esse valor.
+
+No fim, o registro traz uma **conferência**: compara as páginas capturadas com o total que o visualizador mostra e, se faltar alguma, avisa que o arquivo pode estar incompleto e diz quais. Quando o visualizador não mostra o total, confira você mesmo a última página.
+
+Os arquivos vão para a pasta de downloads.
 
 Durante a execução, o Chrome mostra a faixa "… começou a depurar este navegador". É assim que a extensão captura e clica; não clique em **Cancelar** nela.
 
@@ -42,6 +46,7 @@ Durante a execução, o Chrome mostra a faixa "… começou a depurar este naveg
   "titulo": "título da página",
   "extraido_em": "2026-12-28T12:00:00.000Z",
   "total_paginas": 2,
+  "conferencia": { "completo": true, "parada": "o botão \"próxima\" ficou desativado", "total_no_visualizador": 8, "faltantes": [], "conferir": [] },
   "identificacao": { "titulo": null, "autores": null, "tipo": null, "data": null, "referencia_oficial": null },
   "unidade_do_trecho": "pagina",
   "trechos": [
@@ -65,6 +70,7 @@ Durante a execução, o Chrome mostra a faixa "… começou a depurar este naveg
 ```
 
 - `localizacao.citavel` usa só a numeração que o próprio sistema mostra. Se o sistema não mostra número de página, o campo fica vazio; `trecho` e `ordem_na_extracao` são só a ordem da extração e não servem para citar.
+- `conferencia.completo` é `true`, `false` ou `null` (o visualizador não mostra o total, então não dá para saber). `faltantes` lista as páginas que faltam a partir da primeira capturada, e `conferir`, as que foram capturadas com alguma dúvida.
 - `identificacao` não é deduzida do texto, porque um documento pode citar outros e o palpite viraria dado falso. Os campos saem vazios para preenchimento por quem conhece a fonte.
 - Menus, botões, avisos, telas vazias, telas repetidas e caracteres invisíveis são descartados. Tabelas saem como tabelas e imagens viram `[Figura: legenda]`.
 
@@ -80,7 +86,16 @@ Use a extensão só em conteúdo que você tem direito de copiar. Livros, revist
 
 ## Testes
 
-Os testes de ponta a ponta usam Playwright com o Chrome e páginas de teste locais em `testes/paginas`.
+Os testes automáticos abrem a extensão num Chromium, percorrem as páginas de `testes/paginas` e falham se algum conteúdo se perder. Precisam do Node.js 20 ou mais novo.
+
+```bash
+cd testes
+npm install
+npx playwright install chromium
+npm test
+```
+
+O `testar.py` é um roteiro para conferir o resultado a olho: imprime o registro e o texto reconhecido nos PDFs, sem acusar falha. Usa Playwright para Python, `pdftoppm` e `tesseract`.
 
 ```bash
 pip install playwright

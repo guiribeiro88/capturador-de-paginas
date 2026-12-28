@@ -263,18 +263,105 @@ function prepararClique(sel, sintetico) {
   return { x, y };
 }
 
+// Retrato do que está na tela, para saber se a página trocou. Separa o CONTEÚDO
+// (texto, imagens, desenhos em canvas) dos INDÍCIOS (endereço, campos, número da
+// página), que muitos sites atualizam antes de o conteúdo novo chegar.
 function assinatura(areaSel) {
-  const raiz = (areaSel && document.querySelector(areaSel)) || document.body;
-  const texto = raiz.innerText || '';
-  let h = 5381;
-  for (let i = 0; i < texto.length; i++) h = ((h << 5) + h + texto.charCodeAt(i)) | 0;
-  const campos = [...document.querySelectorAll('input:not([type=hidden]),select')]
-    .map((i) => i.value).join('|');
-  const imgs = [...raiz.querySelectorAll('img')].slice(0, 80).map((i) => i.currentSrc || i.src).join('|');
-  const telas = [...raiz.querySelectorAll('canvas')].map((c) => c.width + 'x' + c.height).join(',');
-  const fundos = [...raiz.querySelectorAll('[style*="background"]')].slice(0, 40)
-    .map((e) => e.style.backgroundImage).join('|');
-  return [location.href, texto.length, h, campos, imgs, telas, fundos].join('§');
+  if (!document.body) return { semCorpo: true, w: innerWidth, h: innerHeight };
+  const area = areaSel ? document.querySelector(areaSel) : null;
+  const raiz = area || document.body;
+  const hash = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return h; };
+  const visivel = (r) => r.width > 0 && r.height > 0;
+
+  // inclui o que está dentro de componentes (shadow DOM), que innerText não vê
+  let texto = raiz.innerText || '';
+  const elementos = [];
+  const juntar = (no) => {
+    for (const e of no.querySelectorAll('*')) {
+      elementos.push(e);
+      if (!e.shadowRoot) continue;
+      for (const f of e.shadowRoot.children) if (!/^(STYLE|SCRIPT|LINK)$/.test(f.tagName)) texto += '\n' + (f.innerText || '');
+      juntar(e.shadowRoot);
+    }
+  };
+  if (raiz.shadowRoot) {
+    for (const f of raiz.shadowRoot.children) if (!/^(STYLE|SCRIPT|LINK)$/.test(f.tagName)) texto += '\n' + (f.innerText || '');
+    juntar(raiz.shadowRoot);
+  }
+  juntar(raiz);
+
+  // sem área escolhida, o texto inclui as barras do site: o número da página
+  // e o relógio não contam como conteúdo
+  // ("Página 3", "Página 3 de 10", "3 / 10", "3"; mas não "conforme a página 3")
+  const RX_NUM = new RegExp([
+    '(?:p[áa]g(?:ina)?s?\\.?|page)\\s*:?\\s*\\d+\\s*(?:de|of|/)\\s*\\d+',
+    '^[^\\p{L}\\d]*(?:p[áa]g(?:ina)?s?\\.?|page)\\s*:?\\s*\\d+',
+    '^[^\\p{L}\\d]*\\d+\\s*(?:de|of|/)\\s*\\d+[^\\p{L}\\d]*$',
+    '^\\s*\\d{1,6}\\s*$',
+  ].join('|'), 'giu');
+  const curta = (l) => l.length <= 40;
+  const conteudoTexto = area ? texto : texto.split('\n')
+    .map((l) => (curta(l) ? l.replace(RX_NUM, '#').replace(/\d{1,2}:\d{2}(?::\d{2})?/g, '#') : l)).join('\n');
+  const numerosNaTela = (area ? document.body.innerText || '' : texto).split('\n')
+    .filter(curta).flatMap((l) => l.match(RX_NUM) || []).join('|');
+
+  let carregando = document.readyState === 'loading';
+  const imgs = [], fundos = [], telas = [], opacos = [];
+  // o que não dá para ler, o painel compara por foto da parte visível
+  const fotografarDepois = (r) => {
+    const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top);
+    const x1 = Math.min(innerWidth, r.right), y1 = Math.min(innerHeight, r.bottom);
+    if (x1 - x0 > 4 && y1 - y0 > 4) opacos.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+  };
+  for (const e of raiz === document.body ? elementos : [raiz, ...elementos]) {
+    if (e.getAttribute('aria-busy') === 'true' && visivel(e.getBoundingClientRect())) carregando = true;
+    if (e.style && e.style.backgroundImage) fundos.push(e.style.backgroundImage);
+    if (e.tagName === 'IMG') {
+      const r = e.getBoundingClientRect();
+      if (!visivel(r)) continue;
+      imgs.push(e.currentSrc || e.src);
+      if (!e.complete && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) carregando = true;
+    } else if (e.tagName === 'CANVAS' && e.width && e.height && telas.length < 30) {
+      const r = e.getBoundingClientRect();
+      if (!visivel(r)) continue;
+      // compara o desenho, numa cópia reduzida para não pesar
+      let marca = null;
+      try {
+        const k = Math.min(1, 400 / Math.max(e.width, e.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(e.width * k)); c.height = Math.max(1, Math.round(e.height * k));
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.imageSmoothingQuality = 'high';
+        x.drawImage(e, 0, 0, c.width, c.height);
+        const d = new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer);
+        let h = 5381, liso = true;
+        for (let i = 0; i < d.length; i++) { h = ((h << 5) + h + d[i]) | 0; if (d[i] !== d[0]) liso = false; }
+        if (!liso) marca = h;
+      } catch (er) { /* desenho com imagem de outro site: o navegador não deixa ler */ }
+      telas.push(e.width + 'x' + e.height + ':' + marca);
+      if (marca == null) fotografarDepois(r); // ilegível, ou liso como em WebGL
+    } else if (/^svg$/i.test(e.tagName)) {
+      const r = e.getBoundingClientRect();
+      if (r.width > 100 && r.height > 100) telas.push('svg:' + hash(e.outerHTML));
+    } else if (/^(EMBED|OBJECT)$/.test(e.tagName) ||
+        (e.tagName.includes('-') && !e.shadowRoot && !e.childElementCount && !(e.innerText || '').trim())) {
+      // conteúdo que a extensão não enxerga por dentro (plugin, componente fechado)
+      const r = e.getBoundingClientRect();
+      if (r.width > 100 && r.height > 100) { telas.push('opaco'); fotografarDepois(r); }
+    }
+  }
+  const limpo = texto.trim();
+  if (limpo.length < 200 && /carregando|aguarde|loading|please wait/i.test(limpo)) carregando = true;
+  const campos = [...document.querySelectorAll('input:not([type=hidden]),select')].map((i) => i.value).join('|');
+  return {
+    temArea: !!area, w: innerWidth, h: innerHeight,
+    conteudo: [conteudoTexto.length, hash(conteudoTexto), hash(imgs.join('|')), telas.join(','), hash(fundos.join('|'))].join('§'),
+    indicio: [location.href, campos, numerosNaTela].join('§'),
+    tamanho: limpo.length,
+    figuras: imgs.length + telas.length + fundos.length,
+    carregando,
+    opacos,
+  };
 }
 
 // Rolagem: acha o elemento que rola (o próprio documento ou um painel interno),
@@ -400,7 +487,7 @@ function acharIframePorUrl(url) {
   return null;
 }
 
-function rolagemPrincipal() { return { sx: scrollX, sy: scrollY, w: innerWidth, h: innerHeight }; }
+function rolagemPrincipal() { return { sx: scrollX, sy: scrollY, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 }; }
 function rolarPrincipal(dx, dy) { scrollBy(dx, dy); return { sx: scrollX, sy: scrollY }; }
 function alturaDoFrame() { return { w: innerWidth, h: innerHeight }; }
 
@@ -434,12 +521,24 @@ async function offsetFrame(frameId) {
   return q;
 }
 
-async function fotografar(clipJanela, escala) {
-  const { sx, sy } = await exec(rolagemPrincipal, [], 0);
+// O recorte é medido em pixels da página, mas o Chrome o espera sem o zoom do
+// navegador e devolve a imagem multiplicada pela escala da tela (125%, 200%…).
+// As duas coisas são compensadas aqui, para sair sempre "escala" px por px da página.
+async function tirarFoto(clipJanela, escala) {
+  const { sx, sy, dpr } = await exec(rolagemPrincipal, [], 0);
+  const zoom = await chrome.tabs.getZoom(tabId);
   const { data } = await cdp('Page.captureScreenshot', {
     format: 'png', fromSurface: true,
-    clip: { x: clipJanela.x + sx, y: clipJanela.y + sy, width: clipJanela.w, height: clipJanela.h, scale: escala },
+    clip: {
+      x: (clipJanela.x + sx) * zoom, y: (clipJanela.y + sy) * zoom,
+      width: clipJanela.w * zoom, height: clipJanela.h * zoom, scale: escala / dpr,
+    },
   });
+  return data;
+}
+
+async function fotografar(clipJanela, escala) {
+  const data = await tirarFoto(clipJanela, escala);
   return createImageBitmap(new Blob([base64ParaBytes(data)], { type: 'image/png' }));
 }
 
@@ -470,7 +569,16 @@ async function capturarImagem(opc, frameArea) {
     if (m.clip.w > 0 && m.clip.h > 0) {
       const bmp = await fotografar(
         { x: m.clip.x + off.x, y: m.clip.y + off.y, w: m.clip.w, h: m.clip.h }, escala);
-      ctx.drawImage(bmp, 0, Math.round(m.desde * escala), bmp.width, bmp.height);
+      // tamanho de destino explícito: arredondamentos do Chrome não podem desalinhar a emenda
+      const y = Math.round(m.desde * escala), w = Math.round(m.clip.w * escala), h = Math.round(m.clip.h * escala);
+      // o começo do trecho repete o fim do anterior: emenda numa faixa sem texto dessa
+      // sobra, porque as letras podem variar 1 pixel de um trecho para o outro
+      const jaTem = Math.min(tela.height, Math.round(alcancado * escala));
+      const corte = trechos && jaTem - y > 3 ? melhorCorte(tela, jaTem - 1, jaTem - 1 - y, true) : y;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, corte, w, y + h - corte); ctx.clip();
+      ctx.drawImage(bmp, 0, y, w, h);
+      ctx.restore();
       bmp.close();
       alcancado = Math.max(alcancado, m.desde + m.clip.h);
       trechos++;
@@ -489,7 +597,7 @@ async function capturarImagem(opc, frameArea) {
     final = new OffscreenCanvas(tela.width, alturaFinal);
     final.getContext('2d').drawImage(tela, 0, 0);
   }
-  return { tela: final, cssW: final.width / escala, trechos };
+  return { tela: final, cssW: final.width / escala, trechos, parcial: parar && !m.fim };
 }
 
 // Extrai o texto da área escolhida (ou da página) em três formas:
@@ -837,7 +945,33 @@ function extrairTexto(areaSel) {
     return partes.join('');
   };
 
+  // Divide os blocos em partes, uma por artigo (a primeira pode ser o preâmbulo).
+  // Texto e Markdown de cada parte saem dos mesmos blocos, e por isso nunca se
+  // desencontram, mesmo que "Art. 2º" seja título, item de lista ou citação.
+  const dividirPorArtigo = (bls) => {
+    const RX_ART = /^\s*Art\.?\s*\d/;
+    const cru = (runs) => runs.map((r) => r.t).join('');
+    const grupos = [];
+    const por = (bl, novo) => { if (novo || !grupos.length) grupos.push([]); grupos[grupos.length - 1].push(bl); };
+    for (const bl of bls) {
+      if (!bl.runs) { por(bl, false); continue; }
+      let inicio = 0, primeiro = true;
+      const fechar = (fim) => {
+        const runs = bl.runs.slice(inicio, fim);
+        if (runs.length) por({ ...bl, runs, tipo: !primeiro && bl.tipo === 'li' ? 'p' : bl.tipo }, RX_ART.test(cru(runs)));
+        primeiro = false;
+      };
+      bl.runs.forEach((r, k) => {
+        // artigo que começa depois de uma quebra de linha, no meio do bloco
+        if (r.t === '\n' && RX_ART.test(cru(bl.runs.slice(k + 1)))) { fechar(k); inicio = k + 1; }
+      });
+      fechar(bl.runs.length);
+    }
+    return grupos.map((g) => ({ texto: blocosTexto(g), markdown: blocosMd(g) }));
+  };
+
   const blocos = percorrer(raiz);
+  let partes = dividirPorArtigo(blocos);
   let texto = blocosTexto(blocos);
   let markdown = blocosMd(blocos);
   let html = blocosHtml(blocos);
@@ -848,7 +982,8 @@ function extrairTexto(areaSel) {
   if (simples.length > 40 && texto.length < simples.length * 0.3) {
     aviso = (aviso ? aviso + '; ' : '') + 'formatação não pôde ser lida nesta tela; usei o texto simples';
     texto = simples;
-    markdown = simples.replace(/([\\*_`[\]|])/g, '\\$1');
+    markdown = escMd(simples);
+    partes = simples.split(/^(?=[ \t]*Art\.?\s*\d)/m).map((t) => ({ texto: t.trim(), markdown: escMd(t.trim()) }));
     html = '<p>' + simples.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br>') + '</p>';
   }
   const diag = {
@@ -862,8 +997,14 @@ function extrairTexto(areaSel) {
     componentes: [...raiz.querySelectorAll('*')].filter((e) => e.shadowRoot).length,
   };
   if (notas.length) {
-    texto += '\n\nNOTAS\n' + notas.map((n) => `[${n.numero ?? '-'}] ${n.texto}`).join('\n');
-    markdown += '\n\n' + notas.map((n) => (n.numero ? `[^${n.numero}]: ${escMd(n.texto)}` : `- ${escMd(n.texto)}`)).join('\n');
+    const notasTexto = 'NOTAS\n' + notas.map((n) => `[${n.numero ?? '-'}] ${n.texto}`).join('\n');
+    const notasMd = notas.map((n) => (n.numero ? `[^${n.numero}]: ${escMd(n.texto)}` : `- ${escMd(n.texto)}`)).join('\n');
+    texto += '\n\n' + notasTexto;
+    markdown += '\n\n' + notasMd;
+    if (!partes.length) partes.push({ texto: '', markdown: '' });
+    const ultima = partes[partes.length - 1];
+    ultima.texto += '\n\n' + notasTexto;
+    ultima.markdown += '\n\n' + notasMd;
     html += '\n<section class="notas"><ol>' + notas.map((n) =>
       `<li${n.numero ? ` id="nota-${escHtml(n.numero)}"` : ''}>${n.numero ? escHtml(n.numero) + '. ' : ''}${escHtml(n.texto)}</li>`).join('') + '</ol></section>';
   }
@@ -883,6 +1024,7 @@ function extrairTexto(areaSel) {
     .map((b) => ({ nivel: b.nivel, texto: b.runs.map((r) => r.t).join('').trim() }));
   return {
     texto,
+    partes,
     aviso,
     diag,
     titulos,
@@ -958,27 +1100,149 @@ async function capturar(opc, frameArea) {
     });
     return { tipo: 'pdf', bytes: base64ParaBytes(data) };
   }
-  const { tela, cssW, trechos } = await capturarImagem(opc, frameArea);
+  const { tela, cssW, trechos, parcial } = await capturarImagem(opc, frameArea);
   const folhas = await paginar(tela, cssW, opc.folha);
-  return { tipo: 'img', folhas, trechos };
+  return { tipo: 'img', folhas, trechos, parcial };
 }
 
-async function esperarMudanca(antes, frameId, areaSel, limite) {
-  const inicio = Date.now();
-  let ultima = antes;
-  let mudou = false;
-  while (Date.now() - inicio < limite) {
-    if (parar) return mudou;
-    await dormir(250);
-    const agora = await exec(assinatura, [areaSel], frameId);
-    if (!mudou) {
-      if (agora !== antes) { mudou = true; ultima = agora; }
-    } else {
-      if (agora === ultima) return true; // estabilizou
-      ultima = agora;
+// Junta o retrato de todos os quadros: o documento pode estar num iframe e o
+// botão "próxima", fora dele. Com área escolhida, vale só o quadro da área; sem ela,
+// a página principal e os quadros grandes (os pequenos são anúncios e afins).
+async function lerEstado() {
+  const res = (await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, func: assinatura, args: [cfg.area], injectImmediately: true,
+  })).filter((r) => r.result).map((r) => ({ frameId: r.frameId, ...r.result }));
+  const topo = res.find((r) => r.frameId === 0);
+  if (!topo) throw new Error('a página principal não respondeu');
+  const comArea = res.filter((r) => r.temArea);
+  const grandes = res.filter((r) => r.frameId === 0 || r.w * r.h >= 0.2 * topo.w * topo.h);
+  const usados = comArea.length ? [comArea.find((r) => r.frameId === 0) || comArea[0]] : grandes;
+  const conteudo = [];
+  for (const r of usados) {
+    conteudo.push(r.conteudo || '');
+    for (const o of (r.opacos || []).slice(0, 3)) {
+      const off = await offsetFrame(r.frameId);
+      if (!off) continue;
+      conteudo.push(await tirarFoto({ x: o.x + off.x, y: o.y + off.y, w: o.w, h: o.h }, Math.min(1, 400 / Math.max(o.w, o.h))));
     }
   }
-  return mudou;
+  const tamanho = usados.reduce((n, r) => n + (r.tamanho || 0), 0);
+  const figuras = usados.reduce((n, r) => n + (r.figuras || 0), 0);
+  return {
+    conteudo: conteudo.join('¶'),
+    indicio: [...new Set([...grandes, ...usados])].map((r) => r.indicio || '').join('¶'),
+    tamanho, figuras,
+    vazio: !tamanho && !figuras,
+    carregando: usados.some((r) => r.semCorpo || r.carregando),
+  };
+}
+
+// Espera o conteúdo trocar e ficar parado por "espera" ms. Devolve:
+//   'mudou'      conteúdo novo e estável
+//   'curta'      conteúdo novo, mas bem menor que o anterior (pode estar pela metade)
+//   'indicio'    só o número da página ou o endereço mudou; o conteúdo, não
+//   'carregando' / 'vazio'   a página nova não terminou de aparecer
+//   'nada'       nada mudou            'parado'   o usuário mandou parar
+// Se há sinal de que a página está a caminho, o prazo é dobrado.
+async function esperarTroca(antes, limite, espera) {
+  const inicio = Date.now(), estavel = Math.max(250, espera);
+  let prazo = limite, situacao = 'nada', ultima = null, desde = 0, mexendoDesde = 0;
+  for (;;) {
+    if (Date.now() - inicio >= prazo) {
+      if (prazo > limite || !['indicio', 'carregando', 'vazio'].includes(situacao)) break;
+      prazo = 2 * limite;
+      log('A página nova está demorando a aparecer; esperando mais um pouco…');
+    }
+    if (parar) return 'parado';
+    await dormir(250);
+    let agora;
+    try { agora = await lerEstado(); } catch (e) { situacao = 'carregando'; ultima = null; continue; } // navegando
+    if (agora.conteudo === antes.conteudo) {
+      ultima = null; mexendoDesde = 0;
+      situacao = agora.indicio !== antes.indicio ? 'indicio' : 'nada';
+    } else if ((agora.carregando && !antes.carregando) || (agora.vazio && !antes.vazio)) {
+      ultima = null; mexendoDesde = 0;
+      situacao = agora.vazio ? 'vazio' : 'carregando';
+    } else {
+      const t = Date.now();
+      if (!mexendoDesde) mexendoDesde = t;
+      if (agora.conteudo !== ultima) { ultima = agora.conteudo; desde = t; }
+      const encolheu = antes.tamanho > 200 && agora.tamanho < antes.tamanho * 0.2 && !agora.figuras;
+      situacao = encolheu ? 'curta' : 'mudou';
+      // página com algo que nunca para (animação, contador): não espera para sempre
+      if (!encolheu && (t - desde >= estavel || t - mexendoDesde >= 4 * estavel)) return 'mudou';
+    }
+  }
+  if (situacao === 'mudou') await dormir(espera); // trocou no fim do prazo
+  return situacao;
+}
+
+async function lerNumeroPagina(frames) {
+  for (const f of new Set(frames.filter((x) => x != null))) {
+    const pv = await exec(lerPaginaVisualizador, [], f).catch(() => null);
+    if (pv) return pv;
+  }
+  return null;
+}
+
+// O quadro do botão ou da área pode ser recriado a cada página.
+async function lerBotao() {
+  const frame = await acharFrame(cfg.next).catch(() => null);
+  if (frame == null) return { existe: false, frame: null };
+  const info = await exec(infoBotao, [cfg.next], frame).catch(() => null);
+  return { existe: false, ...info, frame };
+}
+
+async function localizarArea(anterior) {
+  if (!cfg.area) return 0;
+  const f = await acharFrame(cfg.area);
+  if (f != null || anterior == null) return f;
+  return (await exec(() => true, [], anterior).catch(() => false)) ? anterior : null;
+}
+
+// ---------------------------------------------------- conferência final
+// Compara as páginas capturadas com a numeração do visualizador.
+// numeros: número mostrado em cada página capturada (null se não mostrado).
+// completo: true, false ou null (não dá para saber).
+function conferir({ numeros, total, suspeitas, interrompido, parada }) {
+  const vistos = numeros.filter((n) => n != null);
+  const emOrdem = vistos.length > 0 && vistos.length === numeros.length && vistos.every((n, i) => !i || n > vistos[i - 1]);
+  const faltantes = [];
+  let ateOFim = false;
+  if (emOrdem) {
+    // visualizador de duas páginas por vez anda de 2 em 2
+    const passo = vistos.length > 1 ? Math.min(...vistos.slice(1).map((n, i) => n - vistos[i])) : 1;
+    const fim = total != null && total >= vistos[vistos.length - 1] ? total : null;
+    ateOFim = fim != null;
+    vistos.forEach((n, i) => {
+      const prox = i + 1 < vistos.length ? vistos[i + 1] : (fim != null ? fim + 1 : n);
+      for (let k = n + passo; k < prox; k++) faltantes.push(k);
+    });
+  }
+  let completo = null;
+  if (faltantes.length || suspeitas.length) completo = false;
+  else if (ateOFim) completo = true;
+  else if (interrompido) completo = false;
+  return { completo, parada, total_no_visualizador: total ?? null, faltantes, conferir: suspeitas };
+}
+
+function faixas(nums) {
+  const out = [];
+  for (const n of nums) {
+    const u = out[out.length - 1];
+    if (u && n === u[1] + 1) u[1] = n; else out.push([n, n]);
+  }
+  return out.map(([a, b]) => (a === b ? `${a}` : `${a} a ${b}`)).join(', ');
+}
+
+function resumoConferencia(c) {
+  if (c.completo) return 'Conferência: todas as páginas até a última do visualizador foram capturadas.';
+  if (c.completo == null) {
+    return 'Conferência: não deu para comparar com o total de páginas do visualizador. Confira se a última página capturada é mesmo a última do documento.';
+  }
+  return 'ATENÇÃO: o arquivo pode estar INCOMPLETO. Motivo da parada: ' + c.parada + '.' +
+    (c.faltantes.length ? ` Páginas que faltam: ${faixas(c.faltantes)}.` : '') +
+    (c.conferir.length ? ` Confira também: ${c.conferir.join('; ')}.` : '');
 }
 
 // ---------------------------------------------------- montagem do PDF
@@ -995,11 +1259,12 @@ async function pngDe(tela, y, h) {
 // Procura, um pouco acima do ponto de corte, uma faixa sem texto, para não
 // cortar uma linha ao meio. Uma faixa vazia é igual à faixa de cima e à de baixo
 // (vale também com fundo de duas cores, como página branca sobre cinza).
-function melhorCorte(tela, alvoY, folga) {
+// Com doAlto, procura de cima para baixo e, se não achar, devolve o alto do trecho.
+function melhorCorte(tela, alvoY, folga, doAlto = false) {
   const ini = Math.max(1, Math.floor(alvoY - folga));
   const fimY = Math.min(tela.height - 1, Math.floor(alvoY) + 1);
   const alt = fimY - ini + 1;
-  if (alt <= 3) return Math.floor(alvoY);
+  if (alt <= 3) return doAlto ? ini : Math.floor(alvoY);
   const larg = tela.width;
   const dados = tela.getContext('2d').getImageData(0, ini, larg, alt).data;
   const passo = Math.max(1, Math.floor(larg / 500));
@@ -1012,10 +1277,11 @@ function melhorCorte(tela, alvoY, folga) {
     }
     return true;
   };
-  for (let lin = alt - 2; lin >= 1; lin--) {
+  for (let k = 1; k <= alt - 2; k++) {
+    const lin = doAlto ? k : alt - 1 - k;
     if (igual(lin, lin - 1) && igual(lin, lin + 1)) return ini + lin;
   }
-  return Math.floor(alvoY);
+  return doAlto ? ini : Math.floor(alvoY);
 }
 
 // Divide a imagem em folhas. Em A4, ajusta à largura e corta entre as linhas.
@@ -1159,19 +1425,16 @@ function montarTrechos(capturas, unidade) {
   }
 
   if (unidade === 'artigo') {
-    const RX_TXT = /^(?=Art\.?\s*\d)/m;
-    const RX_MD = /^(?=(?:\*\*|\*|_)*Art\.?\s*\d)/m;
     const nomeArt = (t) => {
-      const m = /^(?:\*\*|\*|_)*Art\.?\s*(\d+(?:\.\d+)?\s*[º°o]?(?:-[A-Z])?)/i.exec(t);
+      // a marca de lista ou de numeração pode vir antes ("- Art. 1º", "1. Art. 1º")
+      const m = /^(?:- |\d+\. )?Art\.?\s*(\d+(?:\.\d+)?\s*[º°o]?(?:-[A-Z])?)/i.exec(t);
       return m ? 'Art. ' + m[1].replace(/\s+/g, '').replace(/o$/, 'º') : null;
     };
     const saida = [];
     let atual = null;
     for (const c of capturas) {
-      const pt = c.texto.split(RX_TXT), pm = c.markdown.split(RX_MD);
-      const n = Math.min(pt.length, pm.length);
-      for (let k = 0; k < n; k++) {
-        const art = nomeArt(pt[k].trim());
+      for (const parte of c.partes) {
+        const art = nomeArt(parte.texto.trim());
         if (art || !atual) {
           atual = {
             dispositivo: art || 'preâmbulo / ementa da norma',
@@ -1180,8 +1443,8 @@ function montarTrechos(capturas, unidade) {
           saida.push(atual);
         }
         if (c.pagina_visualizador != null && !atual.paginas.includes(c.pagina_visualizador)) atual.paginas.push(c.pagina_visualizador);
-        if (pt[k].trim()) atual.texto.push(pt[k].trim());
-        if (pm[k].trim()) atual.markdown.push(pm[k].trim());
+        if (parte.texto.trim()) atual.texto.push(parte.texto.trim());
+        if (parte.markdown.trim()) atual.markdown.push(parte.markdown.trim());
       }
       if (atual && c.notas) atual.notas.push(...c.notas);
     }
@@ -1267,14 +1530,17 @@ async function iniciar() {
   const estadoLegal = { art: null, par: null, inc: null, al: null };
   let anexado = false;
   let pagina = 0;
+  const numeros = [], suspeitas = [];
+  let pv = null, total = null, duvida = null;
+  let parada = '', interrompido = false;
+  const faltaPagina = () => !!pv && pv.total != null && pv.valor < pv.total;
   try {
     await chrome.tabs.update(tabId, { active: true });
-    const frameBotao = await acharFrame(cfg.next);
+    let frameBotao = await acharFrame(cfg.next);
     if (frameBotao == null) throw new Error('Não achei o botão "próxima" na página. Escolha-o de novo.');
-    const frameArea = cfg.area ? await acharFrame(cfg.area) : 0;
+    let frameArea = cfg.area ? await acharFrame(cfg.area) : 0;
     if (cfg.area && frameArea == null) log('Aviso: não achei a área escolhida; vou capturar a tela inteira.');
     if (cfg.area && opc.modo === 'pdf') log('Obs.: no modo PDF a página inteira é impressa; a área é usada só para detectar a troca.');
-    const areaSinal = cfg.area && frameArea === frameBotao ? cfg.area : null;
 
     await chrome.debugger.attach(alvo, '1.3');
     anexado = true;
@@ -1283,23 +1549,31 @@ async function iniciar() {
     while (!parar) {
       pagina++;
       const item = await capturar(opc, frameArea);
+      pv = await lerNumeroPagina([frameBotao, 0, frameArea]);
+      if (pv && pv.total != null) total = pv.total;
+      if (duvida) {
+        const qual = pv ? `página ${pv.valor}` : `${pagina}ª tela`;
+        suspeitas.push(`${qual} (${duvida})`);
+        log(`Aviso (${qual}): ${duvida}.`);
+        duvida = null;
+      }
+      if (item.parcial) suspeitas.push(`${pv ? `página ${pv.valor}` : `${pagina}ª tela`} (captura interrompida no meio)`);
       if (item.tipo === 'texto') {
         if (!item.texto.trim()) {
           log(`Tela ${pagina}: sem conteúdo, ignorada.`);
           if (!diagMostrado) { diagMostrado = true; explicarVazio(item.diag); }
           pagina--; vazias++;
-          if (vazias >= 5) { log('Cinco telas seguidas sem conteúdo: parei.'); break; }
+          if (vazias >= 5) { log('Cinco telas seguidas sem conteúdo: parei.'); parada = 'cinco telas seguidas sem conteúdo'; interrompido = true; break; }
           item.ignorar = true;
         } else if (ultimoTexto === item.texto) {
           log(`Tela ${pagina}: igual à anterior, ignorada.`);
           pagina--; item.ignorar = true;
         }
       }
+      if (!item.ignorar) numeros.push(pv ? pv.valor : null);
       if (item.tipo === 'texto' && !item.ignorar) {
         vazias = 0; ultimoTexto = item.texto;
         item.pagina = pagina;
-        const pv = (await exec(lerPaginaVisualizador, [], frameBotao).catch(() => null)) ||
-          (frameBotao ? await exec(lerPaginaVisualizador, [], 0).catch(() => null) : null);
         item.pagina_visualizador = pv ? pv.valor : null;
         item.total_visualizador = pv ? pv.total : null;
         // seção em que a página começa (títulos herdados das páginas anteriores)
@@ -1331,16 +1605,27 @@ async function iniciar() {
       }
       if (item.tipo !== 'texto') log(`Página ${pagina} capturada` + (item.trechos > 1 ? ` (${item.trechos} trechos, ${item.folhas.length} folha(s)).` : '.'));
 
-      if (pagina >= opc.max) { log(`Cheguei ao máximo de ${opc.max} páginas.`); break; }
-      const info = await exec(infoBotao, [cfg.next], frameBotao);
-      if (!info || !info.existe) { log('O botão "próxima" sumiu: fim do documento.'); break; }
-      if (info.desabilitado) { log('O botão "próxima" está desativado: fim do documento.'); break; }
+      if (pagina >= opc.max) {
+        log(`Cheguei ao máximo de ${opc.max} páginas.`);
+        parada = `máximo de ${opc.max} páginas`; interrompido = true; break;
+      }
+      let botao = await lerBotao();
+      if ((!botao.existe || botao.desabilitado) && faltaPagina()) {
+        // muitos sites desativam o botão enquanto carregam
+        log(`O botão "próxima" está indisponível, mas o visualizador mostra página ${pv.valor} de ${pv.total}; esperando…`);
+        const ate = Date.now() + opc.limite;
+        while (!parar && Date.now() < ate && (!botao.existe || botao.desabilitado)) { await dormir(300); botao = await lerBotao(); }
+        if (parar) break;
+      }
+      if (!botao.existe) { log('O botão "próxima" sumiu: fim do documento.'); parada = 'o botão "próxima" sumiu'; break; }
+      if (botao.desabilitado) { log('O botão "próxima" está desativado: fim do documento.'); parada = 'o botão "próxima" ficou desativado'; break; }
+      frameBotao = botao.frame;
 
-      const antes = await exec(assinatura, [areaSinal], frameBotao);
+      const antes = await lerEstado();
       const offBotao = await offsetFrame(frameBotao);
       if (offBotao) {
         const pos = await exec(prepararClique, [cfg.next, false], frameBotao);
-        if (!pos) { log('Não consegui localizar o botão para clicar.'); break; }
+        if (!pos) { log('Não consegui localizar o botão para clicar.'); parada = 'não achei o botão para clicar'; interrompido = true; break; }
         let x = pos.x + offBotao.x, y = pos.y + offBotao.y;
         const topo = await exec(rolagemPrincipal, [], 0);
         if (y < 0 || y >= topo.h || x < 0 || x >= topo.w) {
@@ -1356,18 +1641,34 @@ async function iniciar() {
         await exec(prepararClique, [cfg.next, true], frameBotao);
       }
 
-      const mudou = await esperarMudanca(antes, frameBotao, areaSinal, opc.limite);
+      let troca = await esperarTroca(antes, opc.limite, opc.espera);
+      if (troca === 'nada' && faltaPagina()) {
+        log(`A página não mudou, mas o visualizador mostra ${pv.valor} de ${pv.total}; esperando mais…`);
+        troca = await esperarTroca(antes, opc.limite, opc.espera);
+      }
       if (parar) break;
-      if (!mudou) { log('A página não mudou depois do clique: considerei que era a última.'); break; }
-      await dormir(opc.espera);
+      if (troca === 'nada') {
+        log('A página não mudou depois do clique' + (faltaPagina() ? '.' : ': considerei que era a última.'));
+        parada = 'a página não mudou depois do clique'; break;
+      }
+      duvida = {
+        indicio: 'o número mudou, mas o conteúdo continuou igual ao da página anterior; confira esta e a seguinte',
+        carregando: 'ainda estava carregando quando foi capturada',
+        vazio: 'apareceu em branco',
+      }[troca] || null;
+      if (troca === 'curta') log('Obs.: a próxima página tem bem menos texto que a anterior; confira se está inteira.');
+      frameArea = await localizarArea(frameArea);
     }
-    if (parar) log('Interrompido por você.');
+    if (parar) { log('Interrompido por você.'); parada = 'interrompido por você'; interrompido = true; }
   } catch (e) {
-    log('Erro: ' + (e && e.message ? e.message : e));
+    const msg = e && e.message ? e.message : String(e);
+    log('Erro: ' + msg);
+    parada = 'erro: ' + msg; interrompido = true;
   } finally {
     if (anexado) { try { await chrome.debugger.detach(alvo); } catch (e) { /* já solto */ } }
   }
 
+  const conferencia = conferir({ numeros, total, suspeitas, interrompido, parada });
   try {
     if (opc.modo === 'texto' && opc.saida === 'unico' && capturas.length) {
       const agora = new Date();
@@ -1378,6 +1679,7 @@ async function iniciar() {
         descricao: (origemDados && origemDados.descricao) || null,
         extraido_em: agora.toISOString(),
         total_paginas: capturas.length,
+        conferencia,
         identificacao: montarIdentificacao(),
         nota_de_citacao: 'Cite só pelo campo "localizacao.citavel", que usa a numeração mostrada pelo próprio ' +
           'sistema de origem. Quando ele vier vazio, o sistema não mostrou número de página e o trecho não tem ' +
@@ -1389,8 +1691,8 @@ async function iniciar() {
       if (opc.formatoTexto === 'txt') {
         const linhaCab = (k, v) => `${k.toUpperCase().replace(/_/g, ' ')}: ${v}`;
         const ident = Object.entries(cab.identificacao).filter(([, v]) => v != null).map(([k, v]) => linhaCab(k, v));
-        const geral = Object.entries(cab).filter(([k, v]) => k !== 'identificacao' && v != null).map(([k, v]) => linhaCab(k, v));
-        conteudo = [...geral, ...ident].join('\n') + '\n\n' +
+        const geral = Object.entries(cab).filter(([k, v]) => k !== 'identificacao' && k !== 'conferencia' && v != null).map(([k, v]) => linhaCab(k, v));
+        conteudo = [...geral, resumoConferencia(conferencia), ...ident].join('\n') + '\n\n' +
           trechos.map((t) => `===== TRECHO ${t.trecho} | ${t.localizacao.citavel ? t.localizacao.citavel.toUpperCase() : 'SEM LOCALIZAÇÃO CITÁVEL'}` +
             `${t.localizacao.secao.length ? ' | SEÇÃO: ' + t.localizacao.secao.join(' > ') : ''} =====\n\n${t.texto}`).join('\n\n') + '\n';
         ext = 'txt'; tipo = 'text/plain;charset=utf-8';
@@ -1412,6 +1714,7 @@ async function iniciar() {
   } catch (e) {
     log('Erro ao salvar: ' + (e && e.message ? e.message : e));
   }
+  if (numeros.length) log(resumoConferencia(conferencia));
 
   rodando = false;
   $('iniciar').disabled = false; $('parar').disabled = true;

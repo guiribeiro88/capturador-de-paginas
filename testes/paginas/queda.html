@@ -1,0 +1,9 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
+<!-- O site para de responder na página 3 de 10. ?semtotal=1 não mostra número nenhum; ?relogio=1 põe um relógio na tela. -->
+<div id="n"></div><div id="rel"></div><div id="d"></div><button class="x9f2" aria-label="Next" style="position:fixed;right:20px;bottom:20px"><svg width="20" height="20"><path d="M6 2 L14 10 L6 18" stroke="#000" fill="none"/></svg></button>
+<script>
+const q = new URLSearchParams(location.search); let p = 1;
+const r = () => { document.getElementById('d').innerHTML = '<p>Conteúdo da folha ' + p + '</p>'; if (!q.get('semtotal')) document.getElementById('n').textContent = 'Página ' + p + ' de 10'; };
+r(); if (q.get('relogio')) setInterval(() => { document.getElementById('rel').textContent = new Date().toLocaleTimeString('pt-BR'); }, 200);
+document.querySelector('.x9f2').onclick = () => setTimeout(() => { if (p < 3) { p++; r(); } }, 200);
+</script></body></html>
