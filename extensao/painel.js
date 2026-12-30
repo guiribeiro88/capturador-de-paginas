@@ -1,4 +1,5 @@
-/* Imprimir Páginas em Sequência — painel de controle.
+/* Capturador de Páginas — painel de controle.
+ * Ao abrir, procura o botão "próxima" e a área do documento e os mostra na página.
  * Fluxo: captura a página atual -> clica em "próxima" -> espera o conteúdo
  * trocar -> repete. No fim, junta tudo num PDF (ou salva um por página). */
 
@@ -8,7 +9,8 @@ const winId = Number(params.get('win'));
 const $ = (id) => document.getElementById(id);
 
 let origem = '';
-let cfg = { next: null, area: null };
+// next e area são seletores; quadros guarda em que quadro (iframe) cada um está
+let cfg = { next: null, area: null, quadros: {} };
 let parar = false;
 let rodando = false;
 
@@ -28,13 +30,26 @@ function base64ParaBytes(b64) {
 }
 
 function nomeSeguro(s) {
-  return (s || 'paginas').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'paginas';
+  return (s || '').replace(/[\\/:*?"<>|~%\u0000-\u001f\u200b-\u200f\u2028-\u202e]+/g, '-').replace(/\s+/g, ' ')
+    .slice(0, 100).replace(/^[\s.-]+|[\s.-]+$/g, '') || 'paginas';
 }
 
 async function baixar(bytes, filename, tipo = 'application/pdf') {
   const url = URL.createObjectURL(new Blob([bytes], { type: tipo }));
-  await chrome.downloads.download({ url, filename, conflictAction: 'uniquify', saveAs: false });
+  // se o sistema recusar o nome (vem do título da página), tenta sem acentos e, por
+  // fim, um nome neutro: a captura não pode se perder por causa disso
+  const simples = filename.normalize('NFD').replace(/[^\x20-\x7e]/g, '');
+  const neutro = filename.replace(/[^/]+(?=(-\d+)?\.\w+$)/, 'paginas').replace(/^[^/]+\//, 'paginas/');
+  let salvo = null, erro = null;
+  for (const nome of new Set([filename, simples, neutro])) {
+    try {
+      await chrome.downloads.download({ url, filename: nome, conflictAction: 'uniquify', saveAs: false });
+      salvo = nome; break;
+    } catch (e) { erro = e; }
+  }
+  if (!salvo) throw erro;
   setTimeout(() => URL.revokeObjectURL(url), 120000);
+  return salvo;
 }
 
 async function exec(func, args = [], frameId = 0) {
@@ -46,45 +61,335 @@ async function exec(func, args = [], frameId = 0) {
   return r ? r.result : undefined;
 }
 
-// Procura em qual frame (página principal ou iframe) o seletor existe.
-async function acharFrame(selector) {
+// Entre os quadros em que o seletor existe, prefere o que foi escolhido (mesmo
+// endereço, sem contar os parâmetros); sem essa informação, a página principal.
+function escolherQuadro(lista, dica) {
+  if (!lista.length) return null;
+  const principal = lista.find((r) => r.frameId === 0);
+  if (dica && !dica.principal) {
+    return lista.find((r) => r.frameId !== 0 && r.caminho === dica.caminho) ||
+      lista.find((r) => r.frameId !== 0) || principal;
+  }
+  return principal || lista[0];
+}
+
+// Procura em qual frame (página principal ou iframe) está o botão ou a área.
+async function acharFrame(qual) {
+  if (!cfg[qual]) return null;
   const res = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
-    func: (s) => { try { return !!document.querySelector(s); } catch (e) { return false; } },
-    args: [selector],
+    func: (s) => { try { return document.querySelector(s) ? location.origin + location.pathname : null; } catch (e) { return null; } },
+    args: [cfg[qual]],
   });
-  const achados = res.filter((r) => r.result);
-  if (!achados.length) return null;
-  const principal = achados.find((r) => r.frameId === 0);
-  return (principal || achados[0]).frameId;
+  const q = escolherQuadro(res.filter((r) => r.result).map((r) => ({ frameId: r.frameId, caminho: r.result })), (cfg.quadros || {})[qual]);
+  return q ? q.frameId : null;
 }
 
 // ---------------------------------------------------------- configuração
-async function salvarCfg() {
-  const opcoes = {};
-  for (const id of ['modo', 'escala', 'saida', 'folha', 'formatoTexto', 'unidade', 'maxPag', 'espera', 'limite']) {
-    if ($(id)) opcoes[id] = $(id).value;
-  }
-  await chrome.storage.local.set({ ['sel:' + origem]: cfg, opcoes });
+const OPCOES = ['modo', 'escala', 'saida', 'folha', 'formatoTexto', 'unidade', 'maxPag', 'espera', 'limite'];
+
+async function salvarOpcoes() {
+  await chrome.storage.local.set({ opcoes: Object.fromEntries(OPCOES.map((id) => [id, $(id).value])) });
 }
 
-async function carregarCfg() {
-  const tab = await chrome.tabs.get(tabId);
-  try { origem = new URL(tab.url).origin; } catch (e) { origem = tab.url || ''; }
-  $('aba').textContent = 'Aba: ' + (tab.title || tab.url);
-  const dados = await chrome.storage.local.get(['sel:' + origem, 'opcoes']);
-  cfg = dados['sel:' + origem] || { next: null, area: null };
-  const op = dados.opcoes || {};
-  for (const [k, v] of Object.entries(op)) if ($(k)) $(k).value = v;
-  mostrarCfg();
+async function salvarCfg() {
+  await chrome.storage.local.set({ ['sel:' + origem]: cfg });
 }
+
+async function carregarOpcoes() {
+  const { opcoes = {} } = await chrome.storage.local.get('opcoes');
+  for (const [k, v] of Object.entries(opcoes)) if ($(k)) $(k).value = v;
+}
+
+// Como cada escolha foi feita: 'guardado' | 'achado' | 'duvida' | 'marcado' | null
+const fonte = { next: null, area: null };
 
 function mostrarCfg() {
-  $('selNext').textContent = cfg.next || 'não escolhido';
-  $('selArea').textContent = cfg.area || 'página inteira';
+  const dizer = (el, seletor, texto, estado) => {
+    el.textContent = texto; el.title = seletor || ''; el.dataset.estado = estado;
+  };
+  const frase = { guardado: 'usado da última vez neste site', achado: 'encontrado', duvida: 'acho que é este; confira a moldura', marcado: 'marcado por você' };
+  dizer($('selNext'), cfg.next, cfg.next ? frase[fonte.next] || 'marcado' : 'não encontrei; clique em Apontar',
+    !cfg.next ? 'falta' : fonte.next === 'duvida' ? 'duvida' : 'ok');
+  dizer($('selArea'), cfg.area, cfg.area ? frase[fonte.area] || 'marcada' : 'página inteira', cfg.area ? 'ok' : 'neutro');
+  $('iniciar').disabled = rodando || !cfg.next;
+}
+
+function mostrarResultado(texto, estado) {
+  $('resultado').textContent = texto;
+  $('resultado').dataset.estado = estado;
+  $('resultado').hidden = !texto;
+}
+
+// ------------------------------------------------------ busca automática
+// Injetada em cada quadro: procura o botão "próxima" e a área do documento.
+function procurarNaPagina() {
+  if (!document.body) return null;
+  const semAcento = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const caixa = (e) => e.getBoundingClientRect();
+  const visivel = (e) => {
+    const r = caixa(e);
+    if (r.width < 4 || r.height < 4) return false;
+    const cs = getComputedStyle(e);
+    return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05;
+  };
+
+  // ---- onde o site mostra o número da página ("[3] de 10", "3 / 10")
+  const PAG = /pag|page|folha|\bfl\b/;
+  const indicadores = [];
+  for (const i of document.querySelectorAll('input')) {
+    if (!/^(text|number|tel|search|)$/i.test(i.type) || !/^\s*\d{1,6}\s*$/.test(i.value) || !visivel(i)) continue;
+    const dizeres = semAcento(['aria-label', 'name', 'id', 'placeholder', 'title', 'class'].map((a) => i.getAttribute(a) || '').join(' ') +
+      ' ' + (i.parentElement.innerText || '').slice(0, 60));
+    if (PAG.test(dizeres) || /(\bde\b|\bof\b|\/)\s*\d/.test(dizeres)) indicadores.push(i);
+  }
+  for (const e of document.querySelectorAll('span,div,p,li,label,b,strong,small')) {
+    if (e.children.length > 3) continue;
+    const t = semAcento(e.textContent);
+    if (t.length <= 30 && /^(?:pag(?:ina)?s?\.?|page)?\s*:?\s*\d{1,6}\s*(?:de|of|\/)\s*\d{1,6}$/.test(t) && visivel(e)) indicadores.push(e);
+  }
+
+  // ---- botão "próxima"
+  const CLICAVEIS = 'button,a,[role="button"],[onclick],input[type="button"],input[type="image"],input[type="submit"]';
+  const SEMPRE_FORA = /ultim|\blast\b|anterior|\bprev|voltar|\bback\b|ocorrenc|\bfind|localizar/;
+  const OUTRA_COISA = /documento|document\b|process|julgado|result|capitulo|chapter|artigo|article|\bmes\b|month|\bano\b|\byear|slide|carrossel|carousel|video|faixa|track|passo|\bstep|etapa|noticia/;
+  const candidatos = [], semNome = [];
+  for (const e of document.querySelectorAll(CLICAVEIS)) {
+    if (!visivel(e)) continue;
+    const r = caixa(e);
+    if (r.width * r.height > 60000) continue;
+    const dentro = [...e.querySelectorAll('img,svg,i,span,use,title')].slice(0, 12);
+    const nome = semAcento([
+      e.getAttribute('aria-label'), e.title, e.tagName === 'INPUT' ? e.value || e.alt : (e.innerText || '').slice(0, 60),
+      ...dentro.map((d) => [d.getAttribute('aria-label'), d.getAttribute('alt'), d.getAttribute('title'), /^title$/i.test(d.tagName) ? d.textContent : ''].join(' ')),
+    ].filter(Boolean).join(' '));
+    // nomes técnicos, separados em palavras: "btnNextPage" -> "btn-next-page"
+    const tecnico = semAcento([e, ...dentro].map((d) => [d.id, d.getAttribute('class'), d.getAttribute('data-testid'), d.getAttribute('href') && /^use$/i.test(d.tagName) ? d.getAttribute('href') : ''].join(' '))
+      .join(' ').replace(/([a-z])([A-Z])/g, '$1-$2')).replace(/[_\s]+/g, '-');
+    if (SEMPRE_FORA.test(nome) || /(^|-)(last|prev|previous|anterior|ultima|find|search|slick|swiper|carousel|datepicker|calendar)(-|$)/.test(tecnico)) continue;
+    if (OUTRA_COISA.test(nome) && !/pagina|page|folha/.test(nome)) continue;
+
+    const perto = indicadores.some((i) => {
+      let p = i.parentElement;
+      for (let k = 0; k < 3 && p && p !== document.body; k++, p = p.parentElement) if (p.contains(e)) return true;
+      const c = caixa(i);
+      return Math.abs((c.top + c.bottom) - (r.top + r.bottom)) <= 80 && Math.abs((c.left + c.right) - (r.left + r.right)) <= 1000;
+    });
+    let pontos = 0;
+    const vale = (n) => { pontos = Math.max(pontos, n); };
+    if (/\b(proxim[ao]|next|seguinte|avancar)\b.{0,6}\b(pagina|page|folha|pag)|pagina seguinte/.test(nome)) vale(12);
+    else if (/^\W*(proxim[ao]|next|seguinte|avancar)\W*((proxim[ao]|next|seguinte|avancar)\W*)*$/.test(nome)) vale(9);
+    else if (/\b(proxim[ao]|next|seguinte)\b/.test(nome)) vale(5);
+    if (e.getAttribute('rel') === 'next') vale(8);
+    if (/(^|-)(next|proxim[ao]|seguinte|avancar)(-|$)/.test(tecnico)) vale(6);
+    if (/^(>|›|→|❯|▶|►)$/.test(nome) || /navigate_next|chevron_right|arrow_forward|arrow_right/.test(nome)) vale(4);
+    if (/(chevron|arrow|angle|caret|seta)-?(right|forward|direita)/.test(tecnico)) vale(4);
+    if (pontos && perto) pontos += 3;
+    const form = e.closest('form');
+    if (form && form.querySelector('textarea,input[type="password"]')) pontos -= 6; // "avançar" de formulário
+    if (pontos >= 5) candidatos.push({ e, pontos, perto });
+    else if (!pontos && !nome && perto) semNome.push(e);
+  }
+  // só ícones, sem nome nenhum: vale a posição em relação ao número da página
+  if (!candidatos.length && semNome.length) {
+    const meio = (e) => { const r = caixa(e); return (r.left + r.right) / 2; };
+    for (const i of indicadores) {
+      const direita = semNome.filter((e) => meio(e) > meio(i)).sort((a, b) => meio(a) - meio(b));
+      const temEsquerda = semNome.some((e) => meio(e) < meio(i));
+      // "1 / 5 [<] [>]": os dois à direita, o primeiro é o de voltar
+      const e = !temEsquerda && direita.length > 1 ? direita[1] : direita[0];
+      if (e) { candidatos.push({ e, pontos: 5, perto: true }); break; }
+    }
+  }
+  candidatos.sort((a, b) => b.pontos - a.pontos);
+  const melhor = candidatos[0];
+  const empate = melhor && candidatos.some((c) => c !== melhor && c.pontos === melhor.pontos && !melhor.e.contains(c.e) && !c.e.contains(melhor.e));
+
+  // ---- área do documento: quanto conteúdo há em cada elemento
+  const peso = new Map();
+  let total = 0;
+  const somar = (e, n) => { total += n; for (let a = e; a && a !== document.documentElement; a = a.parentElement) peso.set(a, (peso.get(a) || 0) + n); };
+  const andar = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let t = andar.nextNode(); t; t = andar.nextNode()) {
+    const n = t.data.trim().length, pai = t.parentElement;
+    if (n && pai && !pai.closest('body > header,body > footer,button,select,nav,script,style,noscript,label,[role="toolbar"],[role="navigation"]') && pai.getClientRects().length) somar(pai, n);
+  }
+  for (const m of document.querySelectorAll('img,canvas,svg,embed,object,*')) {
+    const figura = /^(img|canvas|svg|embed|object)$/i.test(m.tagName);
+    if (!figura && !m.shadowRoot && !(m.tagName.includes('-') && !m.childNodes.length)) continue;
+    const r = caixa(m);
+    if (r.width > 100 && r.height > 100 && m.parentElement) somar(m.parentElement === document.body ? m : m.parentElement, r.width * r.height / 100);
+  }
+  const limpo = (e) => !(melhor && e.contains(melhor.e)) && !indicadores.some((i) => i.tagName === 'INPUT' && e.contains(i)) &&
+    ![...e.querySelectorAll('nav,[role="navigation"],[role="toolbar"],[role="banner"]')].some(visivel) &&
+    !(e === document.body && document.querySelector('body > header,body > footer'));
+  let area = null;
+  if (total) {
+    // o painel que rola e ocupa mais espaço na tela; índices e miniaturas ao lado são estreitos
+    let base = null, maior = 0;
+    for (const e of document.body.querySelectorAll('*')) {
+      if (!peso.get(e) || e.clientWidth < innerWidth * 0.4 || e.clientWidth * e.clientHeight < innerWidth * innerHeight * 0.25) continue;
+      if (!/(auto|scroll|overlay)/.test(getComputedStyle(e).overflowY)) continue;
+      const t = e.clientWidth * e.clientHeight;
+      if (t > maior) { maior = t; base = e; }
+    }
+    // desce até deixar de fora o botão e os menus, sem largar conteúdo
+    const alvo = peso.get(base || document.body);
+    for (let e = base || document.body; e;) {
+      if (limpo(e)) { area = e; break; }
+      e = [...e.children].find((f) => /^(DIV|MAIN|SECTION|ARTICLE)$|-/.test(f.tagName) && (peso.get(f) || 0) >= alvo * 0.8);
+    }
+  }
+
+  const css = window.__ipsCaminhoCss;
+  return {
+    caminho: location.origin + location.pathname, w: innerWidth, h: innerHeight, conteudo: total,
+    botao: melhor ? { seletor: css(melhor.e), pontos: melhor.pontos, certeza: melhor.pontos >= 8 && !empate } : null,
+    area: area ? css(area) : null,
+  };
+}
+
+async function procurar() {
+  await emTodos(instalarCaminhoCss);
+  const res = (await emTodos(procurarNaPagina)).filter((r) => r.result).map((r) => ({ frameId: r.frameId, ...r.result }));
+  const topo = res.find((r) => r.frameId === 0);
+  if (!topo) return { next: null, area: null };
+  const quadro = (r) => ({ principal: r.frameId === 0, caminho: r.caminho });
+  const comBotao = res.filter((r) => r.botao).sort((a, b) => b.botao.pontos - a.botao.pontos)[0];
+  // documento num quadro grande (iframe)?
+  const tela = topo.w * topo.h;
+  const interno = res.filter((r) => r.frameId !== 0 && r.conteudo && r.w * r.h >= 0.3 * tela).sort((a, b) => b.conteudo - a.conteudo)[0];
+  const doc = interno && (interno.w * interno.h >= 0.5 * tela || interno.conteudo > topo.conteudo) ? interno : topo;
+  const area = doc.area || (doc === topo ? null : 'body');
+  return {
+    next: comBotao ? { seletor: comBotao.botao.seletor, certeza: comBotao.botao.certeza, quadro: quadro(comBotao) } : null,
+    area: area ? { seletor: area, quadro: quadro(doc) } : null,
+  };
+}
+
+const emTodos = (func, args = []) => chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func, args });
+
+// Desenha as molduras (vermelha no botão, azul no documento) por alguns segundos.
+function desenharMolduras(itens, ms) {
+  if (window.__ipsMolduras) window.__ipsMolduras();
+  const partes = [];
+  for (const { seletor, cor, nome } of itens) {
+    const alvo = document.querySelector(seletor);
+    if (!alvo) continue;
+    const m = document.createElement('div'), r = document.createElement('div');
+    m.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:3px solid ${cor};border-radius:4px`;
+    r.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;background:${cor};color:#fff;font:bold 12px system-ui,sans-serif;padding:2px 8px;border-radius:3px`;
+    r.textContent = nome;
+    document.documentElement.append(m, r);
+    partes.push({ seletor, m, r });
+  }
+  if (!partes.length) return;
+  const posicionar = () => {
+    for (const { seletor, m, r } of partes) {
+      const e = document.querySelector(seletor);
+      if (!e) { m.style.display = r.style.display = 'none'; continue; }
+      const b = e.getBoundingClientRect();
+      const x0 = Math.max(0, b.left - 3), y0 = Math.max(0, b.top - 3), x1 = Math.min(innerWidth, b.right + 3), y1 = Math.min(innerHeight, b.bottom + 3);
+      Object.assign(m.style, { display: 'block', left: x0 + 'px', top: y0 + 'px', width: Math.max(0, x1 - x0) + 'px', height: Math.max(0, y1 - y0) + 'px' });
+      r.style.display = 'block';
+      r.style.left = Math.max(0, Math.min(x0, innerWidth - r.offsetWidth)) + 'px';
+      r.style.top = (y0 >= r.offsetHeight ? y0 - r.offsetHeight : y0) + 'px';
+    }
+  };
+  posicionar();
+  const relogio = setInterval(posicionar, 150);
+  const fim = setTimeout(() => window.__ipsMolduras && window.__ipsMolduras(), ms);
+  window.__ipsMolduras = () => {
+    clearInterval(relogio); clearTimeout(fim);
+    partes.forEach(({ m, r }) => { m.remove(); r.remove(); });
+    window.__ipsMolduras = null;
+  };
+}
+
+async function tirarMolduras() {
+  await emTodos(() => { if (window.__ipsMolduras) window.__ipsMolduras(); }).catch(() => {});
+}
+
+async function mostrarMolduras() {
+  await tirarMolduras();
+  const porQuadro = new Map();
+  for (const [qual, cor, nome] of [['area', '#1f6feb', 'Documento'], ['next', '#d1242f', 'Botão de avançar']]) {
+    const f = await acharFrame(qual);
+    if (f != null) porQuadro.set(f, [...(porQuadro.get(f) || []), { seletor: cfg[qual], cor, nome }]);
+  }
+  for (const [f, itens] of porQuadro) if (!rodando) await exec(desenharMolduras, [itens, 20000], f);
+}
+
+// Prepara tudo para a captura: usa o que foi guardado para o site, se ainda existir
+// nesta página; o resto, procura. Páginas que demoram a montar são tentadas de novo.
+let preparo = 0;
+async function preparar(ignorarGuardado = false) {
+  const vez = ++preparo;
+  const tab = await chrome.tabs.get(tabId);
+  let nova = tab.url || '';
+  try { nova = new URL(tab.url).origin; } catch (e) { /* endereço sem origem */ }
+  origem = nova;
+  $('aba').textContent = tab.title || tab.url;
+  if (!$('nome').dataset.mexido) $('nome').value = nomeSeguro(tab.title);
+  const guardado = (await chrome.storage.local.get('sel:' + origem))['sel:' + origem];
+  cfg = guardado && !ignorarGuardado ? { quadros: {}, ...guardado } : { next: null, area: null, quadros: {} };
+  fonte.next = cfg.next ? 'guardado' : null; fonte.area = cfg.area ? 'guardado' : null;
+  mostrarCfg();
+  $('dica').textContent = 'Procurando o botão de avançar e o documento…';
+
+  const temNext = cfg.next && (await acharFrame('next')) != null;
+  const temArea = cfg.area ? (await acharFrame('area')) != null : temNext; // "página inteira" também foi uma escolha
+  for (let k = 0; k < 7 && !(temNext && temArea); k++) {
+    if (k) await dormir(1000);
+    if (vez !== preparo || rodando) return;
+    const a = await procurar();
+    if (vez !== preparo || rodando) return;
+    if (!temNext) { cfg.next = a.next && a.next.seletor; cfg.quadros.next = a.next && a.next.quadro; fonte.next = a.next && (a.next.certeza ? 'achado' : 'duvida'); }
+    if (!temArea) { cfg.area = a.area && a.area.seletor; cfg.quadros.area = a.area && a.area.quadro; fonte.area = a.area && 'achado'; }
+    if (cfg.next && (temArea || a.area || k >= 1)) break; // sem área, vale a página inteira
+  }
+  if (vez !== preparo || rodando) return;
+  mostrarCfg();
+  const pv = await lerNumeroPagina([0, await acharFrame('next'), await acharFrame('area')]);
+  $('dica').textContent = !cfg.next
+    ? 'Não encontrei o botão de avançar. Clique em "Apontar" e depois no botão da página.'
+    : 'Confira as molduras na página: vermelha no botão de avançar, azul no documento. Se estiverem certas, clique em Capturar.' +
+      (pv && pv.valor > 1 ? ` Atenção: o site está na página ${pv.valor}${pv.total ? ' de ' + pv.total : ''}; a captura começa daí.` : '');
+  await mostrarMolduras();
 }
 
 // ------------------------------------------------------ seletor visual
+// Injetada antes das outras: monta o seletor que reencontra um elemento.
+function instalarCaminhoCss() {
+  window.__ipsCaminhoCss = (el) => {
+    const unico = (s) => { try { return document.querySelectorAll(s).length === 1; } catch (e) { return false; } };
+    const idEstavel = (n) => n.id && !/\d/.test(n.id) && unico('#' + CSS.escape(n.id));
+    if (idEstavel(el)) return '#' + CSS.escape(el.id);
+    const tag = el.tagName.toLowerCase();
+    for (const at of ['aria-label', 'data-testid', 'data-test-id', 'title', 'name']) {
+      const v = el.getAttribute(at);
+      if (v && !/\d/.test(v)) { // com número, pode mudar a cada página
+        const s = `${tag}[${at}="${CSS.escape(v)}"]`;
+        if (unico(s)) return s;
+      }
+    }
+    const partes = [];
+    let n = el;
+    while (n && n.nodeType === 1 && n !== document.documentElement) {
+      if (idEstavel(n)) { partes.unshift('#' + CSS.escape(n.id)); break; }
+      let p = n.tagName.toLowerCase();
+      const pai = n.parentElement;
+      if (pai) {
+        const iguais = [...pai.children].filter((c) => c.tagName === n.tagName);
+        if (iguais.length > 1) p += `:nth-of-type(${iguais.indexOf(n) + 1})`;
+      }
+      partes.unshift(p);
+      n = pai;
+    }
+    return partes.join(' > ');
+  };
+}
+
 // Função injetada na página (em todos os frames) para escolher um elemento.
 function seletorVisual(tipo) {
   if (window.__ipsPicker) window.__ipsPicker.cancelar(true);
@@ -118,33 +423,7 @@ function seletorVisual(tipo) {
     });
   };
 
-  const caminhoCss = (el) => {
-    const unico = (s) => { try { return document.querySelectorAll(s).length === 1; } catch (e) { return false; } };
-    const idEstavel = (n) => n.id && !/\d/.test(n.id) && unico('#' + CSS.escape(n.id));
-    if (idEstavel(el)) return '#' + CSS.escape(el.id);
-    const tag = el.tagName.toLowerCase();
-    for (const at of ['aria-label', 'data-testid', 'data-test-id', 'title', 'name']) {
-      const v = el.getAttribute(at);
-      if (v) {
-        const s = `${tag}[${at}="${CSS.escape(v)}"]`;
-        if (unico(s)) return s;
-      }
-    }
-    const partes = [];
-    let n = el;
-    while (n && n.nodeType === 1 && n !== document.documentElement) {
-      if (idEstavel(n)) { partes.unshift('#' + CSS.escape(n.id)); break; }
-      let p = n.tagName.toLowerCase();
-      const pai = n.parentElement;
-      if (pai) {
-        const iguais = [...pai.children].filter((c) => c.tagName === n.tagName);
-        if (iguais.length > 1) p += `:nth-of-type(${iguais.indexOf(n) + 1})`;
-      }
-      partes.unshift(p);
-      n = pai;
-    }
-    return partes.join(' > ');
-  };
+  const caminhoCss = window.__ipsCaminhoCss;
 
   const bloquear = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
 
@@ -160,7 +439,7 @@ function seletorVisual(tipo) {
     if (!atual) return;
     const selector = caminhoCss(atual);
     limpar();
-    chrome.runtime.sendMessage({ tipo: 'escolhido', qual: tipo, selector });
+    chrome.runtime.sendMessage({ tipo: 'escolhido', qual: tipo, selector, caminho: location.origin + location.pathname });
   };
 
   const aoClicar = (e) => { bloquear(e); confirmar(); };
@@ -196,6 +475,9 @@ function seletorVisual(tipo) {
 
 async function escolher(tipo) {
   if (rodando) return;
+  preparo++; // cancela a busca automática em andamento
+  await tirarMolduras();
+  await emTodos(instalarCaminhoCss);
   await chrome.windows.update(winId, { focused: true });
   await chrome.tabs.update(tabId, { active: true });
   await chrome.scripting.executeScript({
@@ -217,8 +499,11 @@ chrome.runtime.onMessage.addListener(async (msg, sender) => {
   }).catch(() => {});
   if (msg.tipo === 'escolhido') {
     cfg[msg.qual] = msg.selector;
+    cfg.quadros = { ...cfg.quadros, [msg.qual]: { principal: sender.frameId === 0, caminho: msg.caminho } };
+    fonte[msg.qual] = 'marcado';
     await salvarCfg();
     mostrarCfg();
+    if (cfg.next) $('dica').textContent = 'Tudo pronto. Clique em Capturar.';
     log(`${msg.qual === 'next' ? 'Botão escolhido' : 'Área escolhida'}: ${msg.selector}`);
     chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true }));
   } else if (msg.tipo === 'cancelado') {
@@ -354,7 +639,7 @@ function assinatura(areaSel) {
   if (limpo.length < 200 && /carregando|aguarde|loading|please wait/i.test(limpo)) carregando = true;
   const campos = [...document.querySelectorAll('input:not([type=hidden]),select')].map((i) => i.value).join('|');
   return {
-    temArea: !!area, w: innerWidth, h: innerHeight,
+    temArea: !!area, caminho: location.origin + location.pathname, w: innerWidth, h: innerHeight,
     conteudo: [conteudoTexto.length, hash(conteudoTexto), hash(imgs.join('|')), telas.join(','), hash(fundos.join('|'))].join('§'),
     indicio: [location.href, campos, numerosNaTela].join('§'),
     tamanho: limpo.length,
@@ -1116,7 +1401,7 @@ async function lerEstado() {
   if (!topo) throw new Error('a página principal não respondeu');
   const comArea = res.filter((r) => r.temArea);
   const grandes = res.filter((r) => r.frameId === 0 || r.w * r.h >= 0.2 * topo.w * topo.h);
-  const usados = comArea.length ? [comArea.find((r) => r.frameId === 0) || comArea[0]] : grandes;
+  const usados = comArea.length ? [escolherQuadro(comArea, (cfg.quadros || {}).area)] : grandes;
   const conteudo = [];
   for (const r of usados) {
     conteudo.push(r.conteudo || '');
@@ -1187,7 +1472,7 @@ async function lerNumeroPagina(frames) {
 
 // O quadro do botão ou da área pode ser recriado a cada página.
 async function lerBotao() {
-  const frame = await acharFrame(cfg.next).catch(() => null);
+  const frame = await acharFrame('next').catch(() => null);
   if (frame == null) return { existe: false, frame: null };
   const info = await exec(infoBotao, [cfg.next], frame).catch(() => null);
   return { existe: false, ...info, frame };
@@ -1195,7 +1480,7 @@ async function lerBotao() {
 
 async function localizarArea(anterior) {
   if (!cfg.area) return 0;
-  const f = await acharFrame(cfg.area);
+  const f = await acharFrame('area');
   if (f != null || anterior == null) return f;
   return (await exec(() => true, [], anterior).catch(() => false)) ? anterior : null;
 }
@@ -1284,6 +1569,32 @@ function melhorCorte(tela, alvoY, folga, doAlto = false) {
   return doAlto ? ini : Math.floor(alvoY);
 }
 
+// Quando a folha do documento aparece sobre um fundo de outra cor (o cinza dos
+// visualizadores), descobre onde ela começa e termina na horizontal. Só tira colunas
+// que são inteiramente da cor do fundo, e por isso nunca corta conteúdo.
+function semFundoLateral(tela) {
+  const W = tela.width, H = tela.height, ctx = tela.getContext('2d');
+  const difere = new Uint32Array(W);
+  let fe = null, fd = null;
+  for (let y = 0; y < H; y += 512) {
+    const h = Math.min(512, H - y), d = ctx.getImageData(0, y, W, h).data;
+    if (!fe) { fe = [d[0], d[1], d[2]]; fd = [d[(W - 1) * 4], d[(W - 1) * 4 + 1], d[(W - 1) * 4 + 2]]; }
+    for (let i = 0, p = 0; p < d.length; p += 4) {
+      if (Math.abs(d[p] - fe[0]) + Math.abs(d[p + 1] - fe[1]) + Math.abs(d[p + 2] - fe[2]) > 6) difere[i]++;
+      if (++i === W) i = 0;
+    }
+  }
+  const inteira = { x: 0, w: W };
+  if (fe.some((v, k) => v !== fd[k])) return inteira;
+  let a = 0, b = W - 1;
+  while (a < W && !difere[a]) a++;
+  while (b > a && !difere[b]) b--;
+  if (a >= b || (a === 0 && b === W - 1)) return inteira;
+  // é mesmo a borda de uma folha? logo adiante, quase toda a coluna tem outra cor
+  const borda = (x, passo) => { for (let k = 0; k < 24; k++) if (difere[x + k * passo] > H * 0.5) return true; return false; };
+  return borda(a, 1) && borda(b, -1) ? { x: a, w: b - a + 1 } : inteira;
+}
+
 // Divide a imagem em folhas. Em A4, ajusta à largura e corta entre as linhas.
 async function paginar(tela, cssW, folha) {
   const pxPorPt = tela.width / (cssW * 0.75);
@@ -1298,6 +1609,12 @@ async function paginar(tela, cssW, folha) {
       y = fim;
     }
     return folhas;
+  }
+  const util = semFundoLateral(tela);
+  if (util.w < tela.width) {
+    const c = new OffscreenCanvas(util.w, tela.height);
+    c.getContext('2d').drawImage(tela, -util.x, 0);
+    cssW *= util.w / tela.width; tela = c;
   }
   const wPt = cssW * 0.75, hPt = tela.height / pxPorPt;
   // cabe inteira numa folha, ajustada à largura? (paisagem se for mais larga que alta)
@@ -1499,6 +1816,7 @@ function explicarVazio(d) {
 
 // ------------------------------------------------------------ execução
 async function iniciar() {
+  if (rodando) return;
   if (!cfg.next) { log('Escolha primeiro o botão "próxima".'); return; }
   const opc = {
     modo: $('modo').value,
@@ -1512,11 +1830,13 @@ async function iniciar() {
     limite: Math.max(1000, Number($('limite').value) || 15000),
     nome: nomeSeguro($('nome').value),
   };
-  await salvarCfg();
-
   rodando = true; parar = false;
-  $('iniciar').disabled = true; $('parar').disabled = false;
-  $('pickNext').disabled = true; $('pickArea').disabled = true;
+  const TRAVAR = ['iniciar', 'pickNext', 'pickArea', 'clearArea', 'procurar', 'mostrar'];
+  TRAVAR.forEach((id) => { $(id).disabled = true; });
+  $('parar').disabled = false;
+  mostrarResultado('Capturando… deixe a página do documento aberta e visível.', 'andamento');
+  await salvarCfg(); await salvarOpcoes();
+  await tirarMolduras(); // não podem sair na imagem
 
   // encerra algum seletor que tenha ficado aberto
   await chrome.scripting.executeScript({
@@ -1536,9 +1856,9 @@ async function iniciar() {
   const faltaPagina = () => !!pv && pv.total != null && pv.valor < pv.total;
   try {
     await chrome.tabs.update(tabId, { active: true });
-    let frameBotao = await acharFrame(cfg.next);
+    let frameBotao = await acharFrame('next');
     if (frameBotao == null) throw new Error('Não achei o botão "próxima" na página. Escolha-o de novo.');
-    let frameArea = cfg.area ? await acharFrame(cfg.area) : 0;
+    let frameArea = cfg.area ? await acharFrame('area') : 0;
     if (cfg.area && frameArea == null) log('Aviso: não achei a área escolhida; vou capturar a tela inteira.');
     if (cfg.area && opc.modo === 'pdf') log('Obs.: no modo PDF a página inteira é impressa; a área é usada só para detectar a troca.');
 
@@ -1668,6 +1988,7 @@ async function iniciar() {
     if (anexado) { try { await chrome.debugger.detach(alvo); } catch (e) { /* já solto */ } }
   }
 
+  let falhouAoSalvar = false;
   const conferencia = conferir({ numeros, total, suspeitas, interrompido, parada });
   try {
     if (opc.modo === 'texto' && opc.saida === 'unico' && capturas.length) {
@@ -1700,36 +2021,55 @@ async function iniciar() {
         conteudo = JSON.stringify({ ...cab, unidade_do_trecho: opc.unidade, trechos }, null, 2);
         ext = 'json'; tipo = 'application/json';
       }
-      await baixar(new TextEncoder().encode(conteudo), `${opc.nome}.${ext}`, tipo);
-      log(`Pronto: ${opc.nome}.${ext} foi para a pasta de downloads.`);
+      const salvo = await baixar(new TextEncoder().encode(conteudo), `${opc.nome}.${ext}`, tipo);
+      log(`Pronto: ${salvo} foi para a pasta de downloads.`);
     } else if (opc.saida === 'unico' && capturas.length) {
       log(`Montando o PDF com ${capturas.length} página(s)…`);
       const doc = await PDFLib.PDFDocument.create();
       for (const item of capturas) await adicionarPaginas(doc, item);
-      await baixar(await doc.save(), `${opc.nome}.pdf`);
-      log(`Pronto: ${opc.nome}.pdf foi para a pasta de downloads.`);
+      const salvo = await baixar(await doc.save(), `${opc.nome}.pdf`);
+      log(`Pronto: ${salvo} foi para a pasta de downloads.`);
     } else if (opc.saida === 'separado' && pagina) {
       log(`Pronto: os arquivos estão na pasta "${opc.nome}" dentro de downloads.`);
     }
   } catch (e) {
+    falhouAoSalvar = true;
     log('Erro ao salvar: ' + (e && e.message ? e.message : e));
+    mostrarResultado('Não consegui salvar o arquivo: ' + (e && e.message ? e.message : e), 'alerta');
   }
-  if (numeros.length) log(resumoConferencia(conferencia));
+  if (numeros.length) {
+    log(resumoConferencia(conferencia));
+    if (!falhouAoSalvar) mostrarResultado('O arquivo está na pasta Downloads. ' + resumoConferencia(conferencia), conferencia.completo ? 'ok' : conferencia.completo === false ? 'alerta' : 'duvida');
+  } else mostrarResultado('Nada foi capturado. Veja o motivo no registro abaixo.', 'alerta');
 
   rodando = false;
-  $('iniciar').disabled = false; $('parar').disabled = true;
-  $('pickNext').disabled = false; $('pickArea').disabled = false;
+  TRAVAR.forEach((id) => { $(id).disabled = false; });
+  $('parar').disabled = true;
 }
 
 // ------------------------------------------------------------ eventos
 $('pickNext').addEventListener('click', () => escolher('next').catch((e) => log('Erro: ' + e.message)));
 $('pickArea').addEventListener('click', () => escolher('area').catch((e) => log('Erro: ' + e.message)));
-$('clearArea').addEventListener('click', async () => { cfg.area = null; await salvarCfg(); mostrarCfg(); });
+$('clearArea').addEventListener('click', async () => {
+  preparo++; cfg.area = null; fonte.area = null;
+  if (cfg.next) await salvarCfg();
+  mostrarCfg(); await mostrarMolduras();
+});
+$('procurar').addEventListener('click', () => preparar(true).catch((e) => log('Erro: ' + e.message)));
+$('mostrar').addEventListener('click', () => mostrarMolduras().catch((e) => log('Erro: ' + e.message)));
+$('nome').addEventListener('input', () => { $('nome').dataset.mexido = $('nome').value ? '1' : ''; });
 $('iniciar').addEventListener('click', iniciar);
 $('parar').addEventListener('click', () => { parar = true; log('Parando…'); });
-for (const id of ['modo', 'escala', 'saida', 'folha', 'formatoTexto', 'unidade', 'maxPag', 'espera', 'limite']) {
-  $(id).addEventListener('change', salvarCfg);
-}
+for (const id of OPCOES) $(id).addEventListener('change', salvarOpcoes);
+// abriu outro documento na mesma aba: procura de novo
+chrome.tabs.onUpdated.addListener((id, mudou) => {
+  if (id !== tabId || rodando) return;
+  if (mudou.status === 'complete') preparar().catch((e) => log('Erro: ' + e.message));
+  else if (mudou.title) {
+    $('aba').textContent = mudou.title;
+    if (!$('nome').dataset.mexido) $('nome').value = nomeSeguro(mudou.title);
+  }
+});
 chrome.debugger.onDetach.addListener((src, motivo) => {
   if (src.tabId === tabId && rodando && motivo === 'canceled_by_user') {
     parar = true;
@@ -1750,4 +2090,4 @@ function ajustarTela() {
 }
 $('modo').addEventListener('change', ajustarTela);
 
-carregarCfg().then(ajustarTela).catch((e) => log('Erro ao abrir: ' + e.message));
+carregarOpcoes().then(ajustarTela).then(() => preparar()).catch((e) => log('Erro ao abrir: ' + e.message));

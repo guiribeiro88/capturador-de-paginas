@@ -17,10 +17,19 @@ Para atualizar, substitua os arquivos e clique em **Recarregar** no cartão da e
 ## Uso
 
 1. Abra o documento na primeira página.
-2. Clique no ícone da extensão. O painel abre numa janela pequena.
-3. Em **Botão "próxima"**, clique em **Escolher** e depois no botão de avançar da página. O clique só marca o botão; a página não avança.
-4. Opcional: em **Área do documento**, escolha só a parte com o conteúdo. Enquanto escolhe, <kbd>↑</kbd> amplia para o elemento de fora, <kbd>↓</kbd> volta, <kbd>Enter</kbd> ou clique confirma e <kbd>Esc</kbd> cancela.
-5. Escolha o modo e clique em **Iniciar**. **Parar e salvar** interrompe e salva o que já foi capturado.
+2. Clique no ícone da extensão. O painel abre numa janela pequena e procura sozinho o botão de avançar e a área do documento.
+3. Confira as molduras que aparecem na página: **vermelha** no botão de avançar, **azul** no documento.
+4. Se estiverem certas, clique em **Capturar**. **Parar e salvar** interrompe e salva o que já foi capturado.
+5. No fim, leia o recado que aparece abaixo do botão. Ele diz se faltou alguma página.
+
+O arquivo sai com o título da página; dá para mudar em **Nome do arquivo**.
+
+### Se a moldura estiver no lugar errado
+
+- **Botão de avançar:** clique em **Apontar** e depois no botão certo da página. O clique só marca o botão; a página não avança.
+- **Documento:** clique em **Apontar** e leve o mouse até o texto. <kbd>↑</kbd> amplia para o elemento de fora, <kbd>↓</kbd> volta, <kbd>Enter</kbd> ou clique confirma e <kbd>Esc</kbd> cancela. **Usar a página inteira** desfaz a escolha.
+
+As escolhas ficam guardadas para cada site e são usadas da próxima vez. **Procurar de novo** ignora o que foi guardado.
 
 A extensão para sozinha quando o botão "próxima" fica desativado, some ou deixa de mudar a página. Se só o número da página mudar e o conteúdo ainda não tiver chegado, ela espera até o dobro do **Tempo-limite da troca**; em sites lentos, aumente esse valor.
 
@@ -34,8 +43,8 @@ Durante a execução, o Chrome mostra a faixa "… começou a depurar este naveg
 
 | Modo | O que gera |
 | --- | --- |
-| Imagem da tela | PDF fiel ao que aparece. Rola o documento até o fim, emenda os trechos e divide em folhas A4, cortando entre as linhas. |
-| PDF de impressão | PDF com texto selecionável, como o Ctrl+P. Depende de a página imprimir bem. |
+| PDF igual ao que aparece na tela | PDF fiel ao que aparece. Rola o documento até o fim, emenda os trechos e divide em folhas A4, cortando entre as linhas e sem o fundo cinza dos lados. |
+| PDF com texto selecionável | PDF com texto selecionável, como o Ctrl+P. Depende de a página imprimir bem. |
 | Texto para importar em sistema | JSON (recomendado) ou TXT, com um trecho por página, por artigo ou o documento inteiro. |
 
 ### Saída em JSON
@@ -80,7 +89,8 @@ Use a extensão só em conteúdo que você tem direito de copiar. Livros, revist
 
 ## Limitações
 
-- Documentos que o site mostra como imagem (canvas) não têm texto para extrair; só o modo imagem funciona.
+- A busca automática acerta os visualizadores mais comuns, mas não todos: confira sempre as molduras antes de capturar.
+- Documentos que o site mostra como imagem (canvas) não têm texto para extrair; só o modo de imagem da tela funciona.
 - Visualizadores que montam na tela apenas o trecho visível podem gerar texto incompleto.
 - Se a área escolhida mudar de nome a cada página, o painel avisa no registro; escolha uma área mais externa.
 

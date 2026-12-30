@@ -40,6 +40,7 @@ async def rodar(nome, url, area_hover, iframe=False, folha='a4'):
             await alvo.hover(area_hover)
             await viewer.keyboard.press('ArrowUp'); await viewer.keyboard.press('Enter')
             await painel.wait_for_timeout(400)
+        await painel.evaluate("document.getElementById('ajustes').open = true")
         await painel.select_option('#folha', folha); await painel.select_option('#modo', os.environ.get('MODO','imagem')); await painel.wait_for_timeout(100)
         if os.environ.get('MODO')=='texto':
             await painel.select_option('#formatoTexto', os.environ.get('FMT','json')); await painel.select_option('#unidade', os.environ.get('UNI','pagina'))

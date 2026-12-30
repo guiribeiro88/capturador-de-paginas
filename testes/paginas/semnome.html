@@ -1,0 +1,11 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sem nome</title></head><body style="margin:0">
+<!-- Botões só com desenho, sem nome nenhum. ?m=meio: [|<] [<] 1/4 [>] [>|]   ?m=fim: 1/4 [<] [>]   ?m=nenhum: sem botão de avançar -->
+<div style="height:40px;background:#ddd" id="barra"></div><div id="d" style="padding:20px"></div>
+<script>
+const m = new URLSearchParams(location.search).get('m'), b = (n) => '<button data-n="' + n + '"><svg width="20" height="20"><path d="M6 2 L14 10 L6 18" stroke="#000" fill="none"/></svg></button> ';
+let p = 1; const N = 4, num = '<span id="num"></span> ';
+document.getElementById('barra').innerHTML = m === 'meio' ? b('pri') + b('ant') + num + b('prox') + b('ult') : m === 'fim' ? num + b('ant') + b('prox') : num;
+const r = () => { document.getElementById('d').innerHTML = '<p>Conteúdo da folha ' + p + '</p>'; document.getElementById('num').textContent = p + ' / ' + N;
+  const x = document.querySelector('[data-n=prox]'); if (x) x.disabled = p >= N; };
+r(); document.getElementById('barra').onclick = (e) => { const n = e.target.closest('button')?.dataset.n; if (n === 'prox') p++; if (n === 'ant' && p > 1) p--; if (n === 'ult') p = N; if (n === 'pri') p = 1; setTimeout(r, 150); };
+</script></body></html>

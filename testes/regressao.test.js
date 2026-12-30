@@ -29,10 +29,11 @@ before(async () => {
 after(() => { servidor.closeAllConnections(); servidor.close(); });
 
 // Roda uma captura completa pelo painel e devolve o registro, o JSON e as imagens.
-async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 'json', area = null, dpr = 1, zoom = 1, limite = 4000, espera = 300, max = 50, pararApos = 0, amostra = null } = {}) {
+async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 'json', area = null, dpr = 1, zoom = 1, limite = 4000, espera = 300, max = 50, pararApos = 0, amostra = null, auto = false, folha = 'original', antes = null, idioma = 'C.UTF-8' } = {}) {
   const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'capturador-'));
   const ctx = await chromium.launchPersistentContext(perfil, {
     executablePath: process.env.CHROME || chromium.executablePath(),
+    env: { ...process.env, LC_ALL: idioma },
     headless: false, viewport: null, acceptDownloads: true,
     args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
       `--force-device-scale-factor=${dpr}`, '--window-size=1280,900'],
@@ -41,21 +42,26 @@ async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 
     const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
     const visor = await ctx.newPage();
     await visor.goto(`${base}/${pagina}`);
-    const [aba, janela] = await sw.evaluate(async ([zoom, origem, area]) => {
+    const [aba, janela] = await sw.evaluate(async ([zoom, origem, area, auto]) => {
       const [t] = await chrome.tabs.query({ url: 'http://127.0.0.1/*' });
       await chrome.tabs.setZoom(t.id, zoom);
-      await chrome.storage.local.set({ ['sel:' + origem]: { next: '.x9f2', area } });
+      if (!auto) await chrome.storage.local.set({ ['sel:' + origem]: { next: '.x9f2', area } });
       return [t.id, t.windowId];
-    }, [zoom, base, area]);
+    }, [zoom, base, area, auto]);
     const painel = await ctx.newPage();
     const erros = [], downloads = [];
     painel.on('pageerror', (e) => erros.push(e.message));
     for (const p of [painel, visor]) p.on('download', (d) => downloads.push(d));
     await painel.goto(`chrome-extension://${sw.url().split('/')[2]}/painel.html?tab=${aba}&win=${janela}`);
-    await painel.waitForFunction(() => document.getElementById('selNext').textContent === '.x9f2');
+    await painel.waitForFunction(() => /^(Confira|Não encontrei)/.test(document.getElementById('dica').textContent), null, { timeout: 20000 });
+    if (!auto) assert.equal(await painel.getAttribute('#selNext', 'title'), '.x9f2');
+    const tela = { dica: await painel.textContent('#dica'), next: await painel.getAttribute('#selNext', 'title'), area: await painel.getAttribute('#selArea', 'title'), nome: await painel.inputValue('#nome'), podeCapturar: await painel.isEnabled('#iniciar') };
+    if (!tela.podeCapturar) return { tela };
+    await painel.evaluate(() => { document.getElementById('ajustes').open = true; });
+    if (antes) await antes(painel, visor);
     await painel.selectOption('#modo', modo);
     if (modo === 'texto') { await painel.selectOption('#unidade', unidade); await painel.selectOption('#formatoTexto', formato); }
-    if (modo === 'imagem') { await painel.selectOption('#escala', '1'); await painel.selectOption('#folha', 'original'); }
+    if (modo === 'imagem') { await painel.selectOption('#escala', '1'); await painel.selectOption('#folha', folha); }
     await painel.fill('#espera', String(espera));
     await painel.fill('#limite', String(limite));
     await painel.fill('#maxPag', String(max));
@@ -73,7 +79,11 @@ async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 
           if (tinta) alt++; else if (alt) { linhas.push(alt); alt = 0; }
         }
         window.__imagens.push({ w: tela.width, h: tela.height, linhas, cores: (pontos || [[20, 20]]).map(([x, y]) => [...c.getImageData(x < 0 ? tela.width + x : x, y, 1, 1).data].slice(0, 3)) });
-        return original(tela, ...resto);
+        return original(tela, ...resto).then((folhas) => {
+          const png = folhas[0].png; // a largura fica nos bytes 16 a 19 do PNG
+          window.__imagens[window.__imagens.length - 1].larguraFinal = new DataView(png.buffer, png.byteOffset).getUint32(16);
+          return folhas;
+        });
       };
     }, amostra);
     await painel.click('#iniciar');
@@ -85,7 +95,10 @@ async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 
     assert.equal(downloads.length, 1, registro);
     const arquivo = fs.readFileSync(await downloads[0].path());
     return {
-      registro, arquivo,
+      registro, arquivo, tela,
+      resultado: { texto: await painel.textContent('#resultado'), estado: await painel.getAttribute('#resultado', 'data-estado') },
+      titulo: await visor.title(),
+      guardado: await painel.evaluate(async (o) => (await chrome.storage.local.get('sel:' + o))['sel:' + o], base),
       json: modo === 'texto' && formato === 'json' ? JSON.parse(arquivo) : null,
       imagens: await painel.evaluate(() => window.__imagens),
     };
@@ -200,6 +213,76 @@ describe('captura', paralelo, () => {
       assert.deepEqual(r.imagens.map((i) => i.cores[0][0]), [50, 100, 150, 200], r.registro);
     });
   }
+
+  // ---- captura com um clique: a extensão acha o botão e o documento sozinha
+  for (const [pagina, n] of [['v2.html?m=int', 3], ['v2.html?m=page', 3], ['v3.html', 3], ['v4.html', 2], ['v5.html', 2], ['v6.html?m=fixo', 3], ['v6.html?m=shadow', 3],
+    ['v6.html?m=id', 3], ['v7.html', 2], ['viewer.html', 5], ['quadro.html', 4], ['quadro.html?m=recria', 4], ['lento.html?m=velho', 4], ['semnome.html?m=meio', 4], ['semnome.html?m=fim', 4]]) {
+    test(`sozinha: ${pagina}`, async () => {
+      const r = await capturar(pagina, { auto: true });
+      assert.equal(r.json.trechos.length, n, JSON.stringify(r.tela) + r.registro);
+      assert.doesNotMatch(r.registro, /INCOMPLETO|Erro/);
+      assert.doesNotMatch(r.json.trechos.map((t) => t.texto).join(), /Sistema de teste|Moldura externa/);
+      assert.equal(r.guardado.next, r.tela.next);
+    });
+  }
+  for (const m of ['canvas', 'webgl', 'svg', 'fechado']) {
+    test(`sozinha: documento desenhado, ${m}`, async () => {
+      const r = await capturar(`desenho.html?m=${m}`, { auto: true, modo: 'imagem', amostra: [[300, 250]] });
+      assert.deepEqual(r.imagens.map((i) => i.cores[0][0]), [50, 100, 150, 200], JSON.stringify(r.tela) + r.registro);
+    });
+  }
+  test('sozinha: não cai nas iscas, deixa menus e índice de fora e dá nome ao arquivo', async () => {
+    const r = await capturar('iscas.html', { auto: true });
+    assert.equal(r.tela.next, '#certo');
+    assert.equal(r.tela.area, '#rolo');
+    assert.deepEqual(folhas(r), [1, 2, 3]);
+    assert.doesNotMatch(JSON.stringify(r.json.trechos), /ÍNDICE|MENU/);
+    assert.notEqual(r.titulo, 'CLICOU NA ISCA');
+    assert.equal(r.tela.nome, 'Processo 123- -Decisão- - inteiro teor');
+    assert.match(r.registro, /Pronto: Processo 123- -Decisão- - inteiro teor\.json/);
+    assert.deepEqual([r.resultado.estado, /todas as páginas/.test(r.resultado.texto)], ['ok', true]);
+  });
+  test('nome recusado pelo sistema não perde a captura', async () => {
+    const r = await capturar('iscas.html', { auto: true, idioma: 'C' }); // sistema que não aceita acentos
+    assert.match(r.registro, /Pronto: Processo 123- -Decisao- - inteiro teor\.json/);
+    assert.deepEqual(folhas(r), [1, 2, 3]);
+  });
+  test('sozinha: a folha A4 sai sem o fundo cinza dos lados', async () => {
+    const r = await capturar('iscas.html', { auto: true, modo: 'imagem', folha: 'a4' });
+    assert.equal(r.imagens.length, 3);
+    for (const i of r.imagens) assert.ok(i.w > 900 && Math.abs(i.larguraFinal - 700) <= 2, `largura ${i.w} -> ${i.larguraFinal}`);
+  });
+  test('sozinha: sem botão de avançar, pede para apontar', async () => {
+    const r = await capturar('semnome.html?m=nenhum', { auto: true });
+    assert.equal(r.tela.podeCapturar, false);
+    assert.match(r.tela.dica, /^Não encontrei o botão/);
+  });
+  test('sozinha: as molduras aparecem na página e não saem na imagem', async () => {
+    let vistas = 0;
+    const r = await capturar('v2.html?m=int', { auto: true, modo: 'imagem', amostra: [[1, 1], [1, 300], [640, 1]],
+      antes: async (painel, visor) => { vistas = await visor.evaluate(() => [...document.documentElement.children].filter((e) => e.tagName === 'DIV').length); } });
+    assert.equal(vistas, 4); // duas molduras e dois rótulos
+    for (const i of r.imagens) assert.deepEqual(i.cores, [[238, 238, 238], [238, 238, 238], [238, 238, 238]]);
+  });
+  test('sozinha: avisa quando o documento não está na primeira página', async () => {
+    const r = await capturar('v5.html', { auto: true });
+    assert.match(r.tela.dica, /o site está na página 7 de 8/);
+  });
+  test('apontar à mão vale mais que a busca, também dentro de quadro', async () => {
+    const r = await capturar('v3.html', { auto: true, antes: async (painel, visor) => {
+      const q = visor.frames()[1];
+      for (const [botao, alvo, tecla] of [['#pickNext', '.x9f2', null], ['#pickArea', '#pg-doc h2', 'ArrowUp']]) {
+        await painel.click(botao); await painel.waitForTimeout(500);
+        await visor.bringToFront(); await q.hover(alvo);
+        if (tecla) { await visor.keyboard.press(tecla); await visor.keyboard.press('Enter'); } else await q.click(alvo);
+        await painel.waitForTimeout(500);
+      }
+      assert.equal(await painel.getAttribute('#selArea', 'title'), '#pg-doc');
+      assert.equal(await painel.textContent('#selNext'), 'marcado por você');
+    } });
+    assert.equal(r.json.trechos.length, 3, r.registro);
+    assert.equal(r.guardado.quadros.area.principal, false);
+  });
 
   // ---- visualizadores que já funcionavam
   for (const [pagina, area, n] of [['v2.html?m=int', '#pg-doc', 3], ['v2.html?m=page', null, 3], ['v3.html', '#pg-doc', 3], ['v4.html', '#pg-doc', 2],

@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Processo 123: "Decisão" / inteiro teor</title><style>
+body{margin:0;font-family:Arial} header{height:50px;background:#234;color:#fff}
+#corpo{position:fixed;top:50px;bottom:50px;left:0;right:0;display:flex}
+#indice{width:260px;overflow:auto;background:#f4f4f4} #rolo{flex:1;overflow:auto;background:#999}
+.folha{width:640px;margin:16px auto;background:#fff;padding:30px} .barra{position:fixed;bottom:0;left:0;right:0;height:50px;background:#ddd}
+</style></head><body>
+<!-- Botões parecidos com o "próxima" que a busca automática não pode escolher, e um índice com mais texto que a página. -->
+<header>MENU DO SITE <nav><a href="#">Início</a> <a href="#" class="next-link isca">Próximo documento</a></nav>
+<input id="busca" value="2024"><button class="isca" title="Localizar próxima ocorrência">&gt;</button></header>
+<div id="corpo"><div id="indice"></div><div id="rolo"><div class="folha" id="f"></div></div></div>
+<div class="barra"><button class="isca" title="Primeira página">|&lt;</button><button class="isca" title="Página anterior">&lt;</button>
+Página <input id="pg" value="1" size="3"> de 3
+<button id="certo" title="Próxima página">&gt;</button><button class="isca" title="Última página">&gt;|</button>
+<button class="isca carousel-next" aria-label="Próximo slide">&gt;</button><button class="isca"><i class="icon-chevron-right"></i>Ver detalhes</button></div>
+<script>
+let p = 1; window.erradas = 0; const N = 3, $ = (i) => document.getElementById(i);
+$('indice').innerHTML = '<ul>' + Array.from({ length: 150 }, (_, i) => '<li>ITEM DO ÍNDICE número ' + i + ' com descrição comprida</li>').join('') + '</ul>';
+const r = () => { $('f').innerHTML = '<h2>Decisão</h2>' + Array.from({ length: 30 }, (_, i) => '<p>Conteúdo da folha ' + p + ', parágrafo ' + i + '.</p>').join(''); $('pg').value = p; $('certo').disabled = p >= N; };
+r(); $('certo').onclick = () => setTimeout(() => { p++; r(); }, 200);
+document.querySelectorAll('.isca').forEach((b) => b.addEventListener('click', () => { document.title = 'CLICOU NA ISCA'; }));
+</script></body></html>

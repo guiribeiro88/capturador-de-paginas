@@ -7,38 +7,42 @@
 </head>
 <body>
   <h1>Capturador de Páginas</h1>
-  <p id="aba" class="sub">Aba: …</p>
+  <p id="aba" class="sub">…</p>
 
   <section>
-    <h2>1. Botão "próxima"</h2>
-    <p class="dica">Clique em <b>Escolher</b>, volte à página e clique na seta &gt;.</p>
+    <p id="dica" class="dica">Procurando o botão de avançar e o documento…</p>
     <div class="linha">
-      <button id="pickNext">Escolher</button>
-      <code id="selNext" class="sel">não escolhido</code>
+      <span class="rot">Botão de avançar</span>
+      <span id="selNext" class="sel">…</span>
+      <button id="pickNext" class="sec">Apontar</button>
     </div>
-  </section>
-
-  <section>
-    <h2>2. Área do documento <span class="opc">(opcional)</span></h2>
-    <p class="dica">Escolha só a parte com o conteúdo, para cortar menus e barras.
-      Enquanto escolhe: <kbd>↑</kbd> amplia para o elemento de fora,
-      <kbd>↓</kbd> volta, <kbd>Enter</kbd> ou clique confirma, <kbd>Esc</kbd> cancela.</p>
     <div class="linha">
-      <button id="pickArea">Escolher</button>
-      <button id="clearArea" class="sec">Limpar</button>
-      <code id="selArea" class="sel">página inteira</code>
+      <span class="rot">Documento</span>
+      <span id="selArea" class="sel">…</span>
+      <button id="pickArea" class="sec">Apontar</button>
     </div>
-  </section>
-
-  <section>
-    <h2>3. Opções</h2>
-    <label>Modo de captura
+    <div class="linha menor">
+      <button id="mostrar" class="link">Mostrar as molduras</button>
+      <button id="procurar" class="link">Procurar de novo</button>
+      <button id="clearArea" class="link">Usar a página inteira</button>
+    </div>
+    <label>O que gerar
       <select id="modo">
-        <option value="imagem">Imagem da tela (mais fiel ao que aparece)</option>
-        <option value="pdf">PDF de impressão (texto selecionável, como Ctrl+P)</option>
-        <option value="texto">Texto para importar em sistema (JSON, CSV ou TXT)</option>
+        <option value="imagem">PDF igual ao que aparece na tela</option>
+        <option value="pdf">PDF com texto selecionável (como imprimir)</option>
+        <option value="texto">Texto para importar em sistema (JSON ou TXT)</option>
       </select>
     </label>
+    <label>Nome do arquivo <input id="nome" type="text" value="paginas"></label>
+    <div class="acoes">
+      <button id="iniciar" class="pri" disabled>Capturar</button>
+      <button id="parar" class="sec" disabled>Parar e salvar</button>
+    </div>
+    <p id="resultado" role="status" hidden></p>
+  </section>
+
+  <details id="ajustes">
+    <summary>Mais opções</summary>
     <label>Formato do texto
       <select id="formatoTexto">
         <option value="json">JSON (recomendado): texto em Markdown, localização e identificação</option>
@@ -75,14 +79,11 @@
       <label>Máximo de páginas <input id="maxPag" type="number" min="1" value="500"></label>
       <label>Espera após trocar (ms) <input id="espera" type="number" min="0" step="100" value="1500"></label>
       <label>Tempo-limite da troca (ms) <input id="limite" type="number" min="1000" step="500" value="15000"></label>
-      <label>Nome do arquivo <input id="nome" type="text" value="paginas"></label>
     </div>
-  </section>
+    <p class="dica">Ao apontar o documento: <kbd>↑</kbd> amplia para o elemento de fora, <kbd>↓</kbd> volta,
+      <kbd>Enter</kbd> ou clique confirma, <kbd>Esc</kbd> cancela.</p>
+  </details>
 
-  <div class="acoes">
-    <button id="iniciar" class="pri">Iniciar</button>
-    <button id="parar" class="sec" disabled>Parar e salvar</button>
-  </div>
   <pre id="log"></pre>
 
   <script src="pdf-lib.min.js"></script>
