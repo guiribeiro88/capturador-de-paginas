@@ -29,7 +29,7 @@ before(async () => {
 after(() => { servidor.closeAllConnections(); servidor.close(); });
 
 // Roda uma captura completa pelo painel e devolve o registro, o JSON e as imagens.
-async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 'json', area = null, dpr = 1, zoom = 1, limite = 4000, espera = 300, max = 50, pararApos = 0, amostra = null, auto = false, folha = 'original', antes = null, idioma = 'C.UTF-8' } = {}) {
+async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 'json', area = null, dpr = 1, zoom = 1, limite = 4000, espera = 300, max = 50, pararApos = 0, amostra = null, auto = false, folha = 'original', antes = null, idioma = 'C.UTF-8', next = '.x9f2' } = {}) {
   const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'capturador-'));
   const ctx = await chromium.launchPersistentContext(perfil, {
     executablePath: process.env.CHROME || chromium.executablePath(),
@@ -42,19 +42,19 @@ async function capturar(pagina, { modo = 'texto', unidade = 'pagina', formato = 
     const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
     const visor = await ctx.newPage();
     await visor.goto(`${base}/${pagina}`);
-    const [aba, janela] = await sw.evaluate(async ([zoom, origem, area, auto]) => {
+    const [aba, janela] = await sw.evaluate(async ([zoom, origem, area, auto, next]) => {
       const [t] = await chrome.tabs.query({ url: 'http://127.0.0.1/*' });
       await chrome.tabs.setZoom(t.id, zoom);
-      if (!auto) await chrome.storage.local.set({ ['sel:' + origem]: { next: '.x9f2', area } });
+      if (!auto) await chrome.storage.local.set({ ['sel:' + origem]: { next, area } });
       return [t.id, t.windowId];
-    }, [zoom, base, area, auto]);
+    }, [zoom, base, area, auto, next]);
     const painel = await ctx.newPage();
     const erros = [], downloads = [];
     painel.on('pageerror', (e) => erros.push(e.message));
     for (const p of [painel, visor]) p.on('download', (d) => downloads.push(d));
     await painel.goto(`chrome-extension://${sw.url().split('/')[2]}/painel.html?tab=${aba}&win=${janela}`);
     await painel.waitForFunction(() => /^(Confira|Não encontrei)/.test(document.getElementById('dica').textContent), null, { timeout: 20000 });
-    if (!auto) assert.equal(await painel.getAttribute('#selNext', 'title'), '.x9f2');
+    if (!auto) assert.equal(await painel.getAttribute('#selNext', 'title'), next);
     const tela = { dica: await painel.textContent('#dica'), next: await painel.getAttribute('#selNext', 'title'), area: await painel.getAttribute('#selArea', 'title'), nome: await painel.inputValue('#nome'), podeCapturar: await painel.isEnabled('#iniciar') };
     if (!tela.podeCapturar) return { tela };
     await painel.evaluate(() => { document.getElementById('ajustes').open = true; });
@@ -242,6 +242,19 @@ describe('captura', paralelo, () => {
     assert.match(r.registro, /Pronto: Processo 123- -Decisão- - inteiro teor\.json/);
     assert.deepEqual([r.resultado.estado, /todas as páginas/.test(r.resultado.texto)], ['ok', true]);
   });
+  // ---- seta sem nome, longe do número, e seta de voltar que surge na página 2
+  for (const m of ['botao', 'div', 'gira', 'junto', 'botao&some=1']) {
+    for (const modo of ['sozinha', 'guardada']) {
+      test(`seta de avançar não se confunde com a de voltar: ${m}, ${modo}`, async () => {
+        const r = await capturar(`seta.html?m=${m}`, modo === 'sozinha' ? { auto: true, max: 8 } : { max: 8, area: '#rolo', next: '.s' });
+        assert.ok(r.registro, JSON.stringify(r.tela));
+        assert.deepEqual(folhas(r), [1, 2, 3, 4], r.registro);
+        assert.notEqual(r.titulo, 'VOLTOU');
+        assert.deepEqual(r.json.trechos.map((t) => t.localizacao.pagina_visualizador), [1, 2, 3, 4]);
+        assert.equal(r.json.conferencia.completo, null); // o site não mostra o total
+      });
+    }
+  }
   test('nome recusado pelo sistema não perde a captura', async () => {
     const r = await capturar('iscas.html', { auto: true, idioma: 'C' }); // sistema que não aceita acentos
     assert.match(r.registro, /Pronto: Processo 123- -Decisao- - inteiro teor\.json/);

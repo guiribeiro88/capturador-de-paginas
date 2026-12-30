@@ -1,0 +1,27 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Leitor</title><style>
+body{margin:0;font-family:Arial} #rolo{position:fixed;inset:0 0 80px 0;overflow:auto} #d{width:700px;margin:20px auto}
+#barra{position:fixed;bottom:0;left:0;right:0;height:80px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;box-sizing:border-box}
+#meio{position:absolute;left:0;right:0;display:flex;justify-content:center;align-items:center;pointer-events:none} #meio input{pointer-events:auto;width:150px;text-align:center}
+.s{background:none;border:0;cursor:pointer;width:32px;height:32px} .dir{margin-left:auto} .gira svg{transform:rotate(180deg)}
+</style></head><body>
+<!-- Barra "Página [1]" no centro e uma seta sem nome no canto direito, sem o total. A seta de voltar só aparece da
+     página 2 em diante e a de avançar some na última.
+     ?m=botao | div (seta que não é botão) | gira (as duas usam o mesmo desenho, uma virada) | junto (setas coladas no número)
+     ?some=1 a seta de avançar só reaparece 2 s depois do conteúdo -->
+<div id="rolo"><div id="d"></div></div><div id="barra"></div>
+<script>
+const q = new URLSearchParams(location.search), m = q.get('m') || 'botao', N = 4; let p = 1, pronta = false, t; window.voltas = 0;
+const D = '<svg width="20" height="20"><path d="M6 2 L14 10 L6 18" stroke="#063" stroke-width="2" fill="none"/></svg>', E = '<svg width="20" height="20"><path d="M14 2 L6 10 L14 18" stroke="#063" stroke-width="2" fill="none"/></svg>';
+const tag = m === 'div' ? 'div' : 'button', barra = document.getElementById('barra');
+function r() {
+  document.getElementById('d').innerHTML = '<h2>Título</h2>' + Array.from({ length: 40 }, (_, i) => '<p>Conteúdo da folha ' + p + ', parágrafo ' + i + ' do texto.</p>').join('');
+  const volta = p > 1 ? '<' + tag + ' class="s volta' + (m === 'gira' ? ' gira' : '') + '">' + (m === 'gira' ? D : E) + '</' + tag + '>' : '';
+  let vai = p < N ? '<' + tag + ' class="s vai' + (m === 'junto' ? '' : ' dir') + '">' + D + '</' + tag + '>' : '';
+  const num = '<div id="meio"' + (m === 'junto' ? ' style="position:static"' : '') + '><span>Página</span>&nbsp;<div><div><input value="' + p + '"></div></div></div>';
+  barra.style.justifyContent = m === 'junto' ? 'center' : '';
+  if (q.get('some') && p > 1 && !pronta) { clearTimeout(t); t = setTimeout(() => { pronta = true; r(); pronta = false; }, 2000); vai = ''; }
+  barra.innerHTML = m === 'junto' ? volta + num + vai : num + volta + vai;
+}
+r();
+barra.addEventListener('click', (e) => { const b = e.target.closest('.s'); if (!b) return; if (b.matches('.volta')) { p--; document.title = 'VOLTOU'; } else p++; setTimeout(r, 150); });
+</script></body></html>

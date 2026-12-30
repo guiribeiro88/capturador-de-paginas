@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Capturador de Páginas",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Percorre um documento página por página e salva em PDF ou texto.",
   "permissions": ["debugger", "scripting", "tabs", "downloads", "storage"],
   "host_permissions": ["<all_urls>"],

@@ -134,13 +134,22 @@ function procurarNaPagina() {
     return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05;
   };
 
+  // texto curto em volta do campo, mesmo que ele esteja embrulhado em várias caixas
+  const textoEmVolta = (i) => {
+    for (let p = i.parentElement, k = 0; p && k < 4; p = p.parentElement, k++) {
+      const t = (p.innerText || '').trim();
+      if (t) return t.length <= 60 ? t : '';
+    }
+    return '';
+  };
+
   // ---- onde o site mostra o número da página ("[3] de 10", "3 / 10")
   const PAG = /pag|page|folha|\bfl\b/;
   const indicadores = [];
   for (const i of document.querySelectorAll('input')) {
     if (!/^(text|number|tel|search|)$/i.test(i.type) || !/^\s*\d{1,6}\s*$/.test(i.value) || !visivel(i)) continue;
     const dizeres = semAcento(['aria-label', 'name', 'id', 'placeholder', 'title', 'class'].map((a) => i.getAttribute(a) || '').join(' ') +
-      ' ' + (i.parentElement.innerText || '').slice(0, 60));
+      ' ' + [...(i.labels || [])].map((l) => l.innerText).join(' ') + ' ' + textoEmVolta(i));
     if (PAG.test(dizeres) || /(\bde\b|\bof\b|\/)\s*\d/.test(dizeres)) indicadores.push(i);
   }
   for (const e of document.querySelectorAll('span,div,p,li,label,b,strong,small')) {
@@ -154,7 +163,15 @@ function procurarNaPagina() {
   const SEMPRE_FORA = /ultim|\blast\b|anterior|\bprev|voltar|\bback\b|ocorrenc|\bfind|localizar/;
   const OUTRA_COISA = /documento|document\b|process|julgado|result|capitulo|chapter|artigo|article|\bmes\b|month|\bano\b|\byear|slide|carrossel|carousel|video|faixa|track|passo|\bstep|etapa|noticia/;
   const candidatos = [], semNome = [];
-  for (const e of document.querySelectorAll(CLICAVEIS)) {
+  // setas que não são botões de verdade: desenho pequeno com o cursor de "mãozinha"
+  const setas = new Set();
+  for (const d of document.querySelectorAll('svg,i,img')) {
+    if (d.closest(CLICAVEIS) || caixa(d).width > 64 || getComputedStyle(d).cursor !== 'pointer') continue;
+    let e = d;
+    while (e.parentElement && caixa(e.parentElement).width <= 100 && getComputedStyle(e.parentElement).cursor === 'pointer') e = e.parentElement;
+    setas.add(e);
+  }
+  for (const e of [...document.querySelectorAll(CLICAVEIS), ...setas]) {
     if (!visivel(e)) continue;
     const r = caixa(e);
     if (r.width * r.height > 60000) continue;
@@ -173,7 +190,7 @@ function procurarNaPagina() {
       let p = i.parentElement;
       for (let k = 0; k < 3 && p && p !== document.body; k++, p = p.parentElement) if (p.contains(e)) return true;
       const c = caixa(i);
-      return Math.abs((c.top + c.bottom) - (r.top + r.bottom)) <= 80 && Math.abs((c.left + c.right) - (r.left + r.right)) <= 1000;
+      return Math.abs((c.top + c.bottom) - (r.top + r.bottom)) <= 80; // na mesma linha
     });
     let pontos = 0;
     const vale = (n) => { pontos = Math.max(pontos, n); };
@@ -244,13 +261,13 @@ function procurarNaPagina() {
   const css = window.__ipsCaminhoCss;
   return {
     caminho: location.origin + location.pathname, w: innerWidth, h: innerHeight, conteudo: total,
-    botao: melhor ? { seletor: css(melhor.e), pontos: melhor.pontos, certeza: melhor.pontos >= 8 && !empate } : null,
+    botao: melhor ? { seletor: css(melhor.e), marca: { tag: melhor.e.tagName.toLowerCase(), ...window.__ipsMarca(melhor.e) }, pontos: melhor.pontos, certeza: melhor.pontos >= 8 && !empate } : null,
     area: area ? css(area) : null,
   };
 }
 
 async function procurar() {
-  await emTodos(instalarCaminhoCss);
+  await emTodos(instalarAjudantes);
   const res = (await emTodos(procurarNaPagina)).filter((r) => r.result).map((r) => ({ frameId: r.frameId, ...r.result }));
   const topo = res.find((r) => r.frameId === 0);
   if (!topo) return { next: null, area: null };
@@ -262,7 +279,7 @@ async function procurar() {
   const doc = interno && (interno.w * interno.h >= 0.5 * tela || interno.conteudo > topo.conteudo) ? interno : topo;
   const area = doc.area || (doc === topo ? null : 'body');
   return {
-    next: comBotao ? { seletor: comBotao.botao.seletor, certeza: comBotao.botao.certeza, quadro: quadro(comBotao) } : null,
+    next: comBotao ? { seletor: comBotao.botao.seletor, certeza: comBotao.botao.certeza, marca: comBotao.botao.marca, quadro: quadro(comBotao) } : null,
     area: area ? { seletor: area, quadro: quadro(doc) } : null,
   };
 }
@@ -273,20 +290,22 @@ const emTodos = (func, args = []) => chrome.scripting.executeScript({ target: { 
 function desenharMolduras(itens, ms) {
   if (window.__ipsMolduras) window.__ipsMolduras();
   const partes = [];
-  for (const { seletor, cor, nome } of itens) {
-    const alvo = document.querySelector(seletor);
+  const achar = (i) => (i.botao && window.__ipsBotao && window.__ipsBotao.isConnected ? window.__ipsBotao : document.querySelector(i.seletor));
+  for (const item of itens) {
+    const { cor, nome } = item;
+    const alvo = achar(item);
     if (!alvo) continue;
     const m = document.createElement('div'), r = document.createElement('div');
     m.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:3px solid ${cor};border-radius:4px`;
     r.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;background:${cor};color:#fff;font:bold 12px system-ui,sans-serif;padding:2px 8px;border-radius:3px`;
     r.textContent = nome;
     document.documentElement.append(m, r);
-    partes.push({ seletor, m, r });
+    partes.push({ item, m, r });
   }
   if (!partes.length) return;
   const posicionar = () => {
-    for (const { seletor, m, r } of partes) {
-      const e = document.querySelector(seletor);
+    for (const { item, m, r } of partes) {
+      const e = achar(item);
       if (!e) { m.style.display = r.style.display = 'none'; continue; }
       const b = e.getBoundingClientRect();
       const x0 = Math.max(0, b.left - 3), y0 = Math.max(0, b.top - 3), x1 = Math.min(innerWidth, b.right + 3), y1 = Math.min(innerHeight, b.bottom + 3);
@@ -314,8 +333,8 @@ async function mostrarMolduras() {
   await tirarMolduras();
   const porQuadro = new Map();
   for (const [qual, cor, nome] of [['area', '#1f6feb', 'Documento'], ['next', '#d1242f', 'Botão de avançar']]) {
-    const f = await acharFrame(qual);
-    if (f != null) porQuadro.set(f, [...(porQuadro.get(f) || []), { seletor: cfg[qual], cor, nome }]);
+    const f = qual === 'next' ? (await lerBotao()).frame : await acharFrame(qual);
+    if (f != null) porQuadro.set(f, [...(porQuadro.get(f) || []), { seletor: cfg[qual], cor, nome, botao: qual === 'next' }]);
   }
   for (const [f, itens] of porQuadro) if (!rodando) await exec(desenharMolduras, [itens, 20000], f);
 }
@@ -337,14 +356,14 @@ async function preparar(ignorarGuardado = false) {
   mostrarCfg();
   $('dica').textContent = 'Procurando o botão de avançar e o documento…';
 
-  const temNext = cfg.next && (await acharFrame('next')) != null;
+  const temNext = cfg.next && (await lerBotao()).existe;
   const temArea = cfg.area ? (await acharFrame('area')) != null : temNext; // "página inteira" também foi uma escolha
   for (let k = 0; k < 7 && !(temNext && temArea); k++) {
     if (k) await dormir(1000);
     if (vez !== preparo || rodando) return;
     const a = await procurar();
     if (vez !== preparo || rodando) return;
-    if (!temNext) { cfg.next = a.next && a.next.seletor; cfg.quadros.next = a.next && a.next.quadro; fonte.next = a.next && (a.next.certeza ? 'achado' : 'duvida'); }
+    if (!temNext) { cfg.next = a.next && a.next.seletor; cfg.quadros.next = a.next && a.next.quadro; cfg.marca = a.next && a.next.marca; fonte.next = a.next && (a.next.certeza ? 'achado' : 'duvida'); }
     if (!temArea) { cfg.area = a.area && a.area.seletor; cfg.quadros.area = a.area && a.area.quadro; fonte.area = a.area && 'achado'; }
     if (cfg.next && (temArea || a.area || k >= 1)) break; // sem área, vale a página inteira
   }
@@ -359,8 +378,19 @@ async function preparar(ignorarGuardado = false) {
 }
 
 // ------------------------------------------------------ seletor visual
-// Injetada antes das outras: monta o seletor que reencontra um elemento.
-function instalarCaminhoCss() {
+// Injetada antes das outras. __ipsCaminhoCss monta o seletor que reencontra um
+// elemento; __ipsMarca descreve a aparência do botão (desenho, nome e posição), porque
+// o mesmo seletor pode passar a apontar para a seta de voltar quando ela surge.
+function instalarAjudantes() {
+  window.__ipsMarca = (el) => {
+    const r = el.getBoundingClientRect();
+    const icones = [...el.querySelectorAll('svg,path,polyline,polygon,use,img,i')].slice(0, 12);
+    const nome = [el.getAttribute('aria-label'), el.title, el.value, (el.innerText || '').slice(0, 60)].join(' ').replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+    const giro = [el, ...icones.slice(0, 1)].map((e) => { const t = getComputedStyle(e); return [t.transform, t.rotate, t.scale].join(); }).join('/');
+    const desenho = icones.map((e) => ['d', 'points', 'href', 'xlink:href', 'src'].map((a) => e.getAttribute(a) || '').join('') +
+      (e.tagName === 'I' ? e.className + e.textContent : '')).join('|');
+    return { conteudo: [nome, giro, desenho].join('§'), x: (r.left + r.right) / 2 / innerWidth };
+  };
   window.__ipsCaminhoCss = (el) => {
     const unico = (s) => { try { return document.querySelectorAll(s).length === 1; } catch (e) { return false; } };
     const idEstavel = (n) => n.id && !/\d/.test(n.id) && unico('#' + CSS.escape(n.id));
@@ -438,8 +468,9 @@ function seletorVisual(tipo) {
   const confirmar = () => {
     if (!atual) return;
     const selector = caminhoCss(atual);
+    const marca = { tag: atual.tagName.toLowerCase(), ...window.__ipsMarca(atual) };
     limpar();
-    chrome.runtime.sendMessage({ tipo: 'escolhido', qual: tipo, selector, caminho: location.origin + location.pathname });
+    chrome.runtime.sendMessage({ tipo: 'escolhido', qual: tipo, selector, caminho: location.origin + location.pathname, marca });
   };
 
   const aoClicar = (e) => { bloquear(e); confirmar(); };
@@ -477,7 +508,7 @@ async function escolher(tipo) {
   if (rodando) return;
   preparo++; // cancela a busca automática em andamento
   await tirarMolduras();
-  await emTodos(instalarCaminhoCss);
+  await emTodos(instalarAjudantes);
   await chrome.windows.update(winId, { focused: true });
   await chrome.tabs.update(tabId, { active: true });
   await chrome.scripting.executeScript({
@@ -500,6 +531,7 @@ chrome.runtime.onMessage.addListener(async (msg, sender) => {
   if (msg.tipo === 'escolhido') {
     cfg[msg.qual] = msg.selector;
     cfg.quadros = { ...cfg.quadros, [msg.qual]: { principal: sender.frameId === 0, caminho: msg.caminho } };
+    if (msg.qual === 'next') cfg.marca = msg.marca;
     fonte[msg.qual] = 'marcado';
     await salvarCfg();
     mostrarCfg();
@@ -512,9 +544,23 @@ chrome.runtime.onMessage.addListener(async (msg, sender) => {
 });
 
 // ---------------------------------------------- funções injetadas na página
-function infoBotao(sel) {
-  const el = document.querySelector(sel);
+// Reencontra o botão "próxima" e confere se ainda é ele, e não a seta de voltar.
+function infoBotao(sel, marca) {
+  window.__ipsBotao = null;
+  let el = null;
+  try { el = document.querySelector(sel); } catch (e) { return { existe: false }; }
+  if (marca) {
+    const dist = (e) => Math.abs(window.__ipsMarca(e).x - marca.x);
+    const mostra = (e) => e.getBoundingClientRect().width > 0;
+    const iguais = [...document.querySelectorAll(marca.tag)].filter((e) => mostra(e) && window.__ipsMarca(e).conteudo === marca.conteudo)
+      .sort((a, b) => dist(a) - dist(b));
+    if (el && iguais.includes(el) && dist(el) <= dist(iguais[0]) + 0.02) { /* é o mesmo */ } else if (iguais.length) el = iguais[0];
+    // mudou de aparência (nome novo a cada página, por exemplo): só vale no mesmo lugar
+    else if (el && mostra(el) && dist(el) > 0.02) el = null;
+    if (el && mostra(el) && dist(el) > 0.25) el = null; // foi parar do outro lado da tela: é outro botão
+  }
   if (!el) return { existe: false };
+  window.__ipsBotao = el;
   const r = el.getBoundingClientRect();
   const cs = getComputedStyle(el);
   const classe = el.getAttribute('class') || '';
@@ -524,11 +570,11 @@ function infoBotao(sel) {
     /(^|[\s_-])disabled($|[\s_-])/i.test(classe) ||
     cs.pointerEvents === 'none' || cs.visibility === 'hidden' || cs.display === 'none' ||
     (r.width === 0 && r.height === 0);
-  return { existe: true, desabilitado };
+  return { existe: true, desabilitado, caminho: location.origin + location.pathname, marca: { tag: el.tagName.toLowerCase(), ...window.__ipsMarca(el) } };
 }
 
 function prepararClique(sel, sintetico) {
-  const el = document.querySelector(sel);
+  const el = window.__ipsBotao && window.__ipsBotao.isConnected ? window.__ipsBotao : document.querySelector(sel);
   if (!el) return null;
   let r = el.getBoundingClientRect();
   if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {
@@ -1339,7 +1385,10 @@ function lerPaginaVisualizador() {
     const rotulos = [...(i.labels || [])].map((l) => l.innerText).join(' ');
     const vizinho = ((i.previousSibling && i.previousSibling.textContent) || '') + ' ' +
       ((i.previousElementSibling && i.previousElementSibling.innerText) || '');
-    const pai = (i.parentElement && i.parentElement.innerText || '').slice(0, 60);
+    // o rótulo pode estar algumas caixas acima do campo
+    let pai = '';
+    for (let p = i.parentElement, k = 0; p && k < 4 && !pai; p = p.parentElement, k++) pai = (p.innerText || '').trim();
+    if (pai.length > 60) pai = '';
     const n = (PAG.test(attrs) ? 3 : 0) + (PAG.test(rotulos + vizinho) ? 3 : 0) + (PAG.test(pai) ? 1 : 0);
     if (n > nota) { nota = n; melhor = { valor: Number(i.value.trim()), total: totalPerto(i) }; }
   }
@@ -1472,10 +1521,12 @@ async function lerNumeroPagina(frames) {
 
 // O quadro do botão ou da área pode ser recriado a cada página.
 async function lerBotao() {
-  const frame = await acharFrame('next').catch(() => null);
-  if (frame == null) return { existe: false, frame: null };
-  const info = await exec(infoBotao, [cfg.next], frame).catch(() => null);
-  return { existe: false, ...info, frame };
+  if (!cfg.next) return { existe: false, frame: null };
+  await emTodos(instalarAjudantes).catch(() => {});
+  const res = await emTodos(infoBotao, [cfg.next, cfg.marca || null]).catch(() => []);
+  const achados = res.filter((r) => r.result && r.result.existe).map((r) => ({ frameId: r.frameId, ...r.result }));
+  const b = escolherQuadro(achados, (cfg.quadros || {}).next);
+  return b ? { ...b, frame: b.frameId } : { existe: false, frame: null };
 }
 
 async function localizarArea(anterior) {
@@ -1856,7 +1907,9 @@ async function iniciar() {
   const faltaPagina = () => !!pv && pv.total != null && pv.valor < pv.total;
   try {
     await chrome.tabs.update(tabId, { active: true });
-    let frameBotao = await acharFrame('next');
+    const inicial = await lerBotao();
+    let frameBotao = inicial.frame;
+    if (inicial.existe && !cfg.marca) { cfg.marca = inicial.marca; await salvarCfg(); }
     if (frameBotao == null) throw new Error('Não achei o botão "próxima" na página. Escolha-o de novo.');
     let frameArea = cfg.area ? await acharFrame('area') : 0;
     if (cfg.area && frameArea == null) log('Aviso: não achei a área escolhida; vou capturar a tela inteira.');
@@ -1930,10 +1983,11 @@ async function iniciar() {
         parada = `máximo de ${opc.max} páginas`; interrompido = true; break;
       }
       let botao = await lerBotao();
-      if ((!botao.existe || botao.desabilitado) && faltaPagina()) {
-        // muitos sites desativam o botão enquanto carregam
-        log(`O botão "próxima" está indisponível, mas o visualizador mostra página ${pv.valor} de ${pv.total}; esperando…`);
-        const ate = Date.now() + opc.limite;
+      if ((!botao.existe || botao.desabilitado) && (faltaPagina() || total == null)) {
+        // muitos sites desativam ou escondem o botão enquanto carregam; sem o total
+        // na tela, espera um pouco antes de concluir que acabou
+        if (faltaPagina()) log(`O botão "próxima" está indisponível, mas o visualizador mostra página ${pv.valor} de ${pv.total}; esperando…`);
+        const ate = Date.now() + (faltaPagina() ? opc.limite : Math.min(3000, opc.limite));
         while (!parar && Date.now() < ate && (!botao.existe || botao.desabilitado)) { await dormir(300); botao = await lerBotao(); }
         if (parar) break;
       }
@@ -1976,6 +2030,12 @@ async function iniciar() {
         carregando: 'ainda estava carregando quando foi capturada',
         vazio: 'apareceu em branco',
       }[troca] || null;
+      // rede de segurança: nunca segue em frente se o site andou para trás
+      const agoraPv = await lerNumeroPagina([frameBotao, 0, frameArea]);
+      if (pv && agoraPv && agoraPv.valor < pv.valor) {
+        log(`O site voltou da página ${pv.valor} para a ${agoraPv.valor}: parei. Aponte de novo o botão de avançar.`);
+        parada = `o site voltou da página ${pv.valor} para a ${agoraPv.valor}`; interrompido = true; break;
+      }
       if (troca === 'curta') log('Obs.: a próxima página tem bem menos texto que a anterior; confira se está inteira.');
       frameArea = await localizarArea(frameArea);
     }
